@@ -253,6 +253,27 @@ const AEROX: &[AeroxModel] = &[
     AeroxModel { pid: 0x1860, receiver_pid: 0x1860, name: "SteelSeries Aerox 5 Wireless Diablo IV Edition", wired: false, percent: false },
 ];
 
+/// Classic Aerox / Prime battery reply (non-Gen2). Mirrors steel-mouse /
+/// HaloBattery `decode_aerox_prime_response`.
+///
+/// Layouts: short `[cmd, battery]`; Windows often `[cmd, 0x00, battery, ...]`;
+/// optional report-id prefix `[0x00, cmd, ...]`. `raw = battery & 0x7F`,
+/// charging = bit 0x80; raw 0 = asleep; raw > 21 = direct percent; else `(raw-1)*5`.
+fn decode_aerox_prime(r: &[u8]) -> Option<(i32, bool)> {
+    let r = if r.len() >= 2 && r[0] == 0x00 && matches!(r[1], 0xD2 | 0x92) { &r[1..] } else { r };
+    if r.len() < 2 {
+        return None;
+    }
+    let battery = if r.len() >= 3 && r[1] == 0x00 { r[2] } else { r[1] };
+    let raw = battery & 0x7F;
+    let charging = battery & 0x80 != 0;
+    if raw == 0 {
+        return None;
+    }
+    let percent = if raw > 21 { raw as i32 } else { (raw as i32 - 1) * 5 };
+    Some((clamp100(percent), charging))
+}
+
 fn aerox(d: &HidDev, pid: u16) -> Option<DeviceStatus> {
     let m = AEROX.iter().find(|a| a.pid == pid)?;
     let cmd = if m.wired { 0x92 } else { 0xD2 };
@@ -260,21 +281,22 @@ fn aerox(d: &HidDev, pid: u16) -> Option<DeviceStatus> {
     if m.percent && r[1] > 0x02 {
         return None;
     }
-    let off = if m.percent { !m.wired && r[1] == 0 && r[2] == 0 } else { r[1] & 0x7F == 0 };
-    if off {
-        return None;
-    }
     let mut s = mouse(pid, m.name, m.wired);
     s.key = format!("steelseries:{}", hex4(m.receiver_pid)); // same physical mouse on cable or receiver
     s.grace_sec = 1800;
     if m.percent {
+        let off = !m.wired && r[1] == 0 && r[2] == 0;
+        if off {
+            return None;
+        }
         s.charging = r[1] != 0;
         if r[2] <= 100 {
             s.percent = r[2] as i32;
         }
-    } else if r[1] & 0x7F <= 21 {
-        s.percent = ((r[1] & 0x7F) as i32 - 1) * 5;
-        s.charging = r[1] & 0x80 != 0;
+    } else {
+        let (percent, charging) = decode_aerox_prime(&r)?;
+        s.percent = percent;
+        s.charging = charging;
     }
     Some(s)
 }
@@ -496,5 +518,19 @@ mod tests {
         let s = decode_nova_pro_wireless(0x12E0, &r);
         assert!(!s.connected);
         assert_eq!(s.dock_percent, Some(100));
+    }
+
+    // Issue #14: Aerox 5 classic protocol — short vs Windows-padded layout, 5% steps, direct %.
+    #[test]
+    fn aerox_prime_short_and_windows_padded() {
+        assert_eq!(decode_aerox_prime(&[0xD2, 18]), Some((85, false)));
+        assert_eq!(decode_aerox_prime(&[0xD2, 0x00, 18]), Some((85, false)));
+        assert_eq!(decode_aerox_prime(&[0xD2, 0x13]), Some((90, false)));
+        assert_eq!(decode_aerox_prime(&[0xD2, 85]), Some((85, false))); // raw > 21 → direct %
+        assert_eq!(decode_aerox_prime(&[0xD2, 0x00]), None);
+        assert_eq!(decode_aerox_prime(&[0xD2, 0x00, 0x00]), None);
+        assert_eq!(decode_aerox_prime(&[0xD2, 18 | 0x80]), Some((85, true)));
+        assert_eq!(decode_aerox_prime(&[0xD2, 0x00, 18 | 0x80]), Some((85, true)));
+        assert_eq!(decode_aerox_prime(&[0x00, 0xD2, 0x00, 18]), Some((85, false))); // report-id prefix
     }
 }
