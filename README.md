@@ -1,4 +1,4 @@
-# Wireless Battery 1.5.5
+# Wireless Battery 2.0.0
 
 Battery levels of your wireless headset, mouse, keyboard and controller, right on the Windows 10/11 taskbar.
 
@@ -16,22 +16,27 @@ Battery levels of your wireless headset, mouse, keyboard and controller, right o
 
 **Download:** https://github.com/cngksy/wireless-battery/releases/latest — `WirelessBattery-Setup.exe` (recommended) or `WirelessBattery-portable.zip`. No GitHub account needed.
 
-- **Wireless Battery - Setup:** [VirusTotal report](https://www.virustotal.com/gui/file/c0d1c0f34c9eeb82f6a552e0caf068d2d80c4ff3eec6aaaeae6e2c92ba8c9694)
-- **Wireless Battery - Portable:** [VirusTotal report](https://www.virustotal.com/gui/file/e86a5c745467a5220703d4f3da6b85632501be4ecfa2ec34b0f098c3d46948f3)
+- **Wireless Battery - Setup:** [VirusTotal report](https://www.virustotal.com/gui/file/7f086cd33ce99a78e6e46b788f234fdcc994c35a5e60651814f28aa6b21113d7)
+- **Wireless Battery - Portable:** [VirusTotal report](https://www.virustotal.com/gui/file/06477638d9919b9eb330708eff82dea8a3c8e9a83303ed3eebcb6fe719afeca5)
 
-## What's new in 1.5.5
+## What's new in 2.0.0
 
-- **Logitech PRO X2 SUPERSTRIKE** now reads battery percentage and charging status over its LIGHTSPEED USB receiver without G HUB.
-- **Spanish language support** is now available in the app and installer and follows the Windows display language.
+- Rebuilt the application in **Rust** for a smaller background footprint and more efficient device polling.
+- Greatly expanded native device support by combining Wireless Battery's verified readers with the pinned BatteryHub/Ferloom driver set. The previous 1.5.5 reader remains bundled as a compatibility fallback for already verified devices.
+- Hold a device indicator, drag it, and release to arrange devices directly on the taskbar.
+- Charging indicators and lightning marks are green; a discharging device at 25% or below turns red.
+- Disconnected devices keep their last reading in gray by default.
+- Added 21 localization packs alongside English, selected automatically from the Windows display language.
+- Added or expanded support for IPI PIAO / Float 88, SteelSeries Arctis Nova 4, Aerox 5, Razer BlackShark V2 Pro, Viper V2 Pro, AJAZZ 2.4G 8K, AttackShark X11/V3 and Endgame Gear OP1w 4K v2. Hardware confirmation is still requested for newly reported models.
 
-[Read the full release notes](https://github.com/cngksy/wireless-battery/releases/tag/v1.5.5)
+[Read the full release notes](https://github.com/cngksy/wireless-battery/releases/tag/v2.0.0)
 
-The installer sets the app up for your user account only. It needs no administrator rights and adds a Start menu shortcut and an uninstaller. For portable use, extract the ZIP and run `WirelessBattery.exe`. The app uses the .NET Framework 4.x that ships with Windows.
+The installer upgrades the existing Wireless Battery installation for your user account; it does not install a second application. It needs no administrator rights and adds a Start menu shortcut and an uninstaller. For portable use, extract the ZIP and run `WirelessBattery.exe`.
 Before installing or updating, any running copy of Wireless Battery is closed automatically and safely; there is no need to choose Exit from the tray menu first.
 
 ## How it works
 
-**Battery indicator on the taskbar.** Battery levels of wireless devices such as headsets, mice and keyboards appear next to the clock, just left of the system icons. A charging device is shown in blue with a ⚡ mark. Batteries at 15% or lower turn red.
+**Battery indicator on the taskbar.** Battery levels of wireless devices such as headsets, mice and keyboards appear next to the clock, just left of the system icons. A charging device is shown in green with a ⚡ mark. Discharging batteries at 25% or lower turn red.
 
 ![Headset, mouse and keyboard battery levels on the taskbar](docs/taskbar.png)
 
@@ -39,7 +44,7 @@ Before installing or updating, any running copy of Wireless Battery is closed au
 
 ![Details shown when hovering over a device](docs/hover.png)
 
-**Right-click menu.** Right-click the indicator or the tray icon to open the menu. From there you can show or hide each device, turn the indicator off, and manage starting with Windows and update checks. While the menu is open, another left or right click closes it.
+**Right-click menu.** Right-click the battery indicator to open the menu. From there you can show or hide each device, turn the indicator off, and manage starting with Windows and update checks. You can also open Wireless Battery from Start or launch the portable EXE again to access the menu when the indicator is hidden.
 
 ![Right-click menu](docs/menu.png)
 
@@ -47,21 +52,20 @@ Before installing or updating, any running copy of Wireless Battery is closed au
 
 - Supported devices that report a battery level are detected automatically. The indicator appears on every monitor with a taskbar by default. Use **Show on display** in the right-click menu to toggle individual displays or return to **All displays**. A selected monitor keeps its check mark when unplugged and shows the indicator again when it reconnects and its Windows taskbar is available.
 - Hovering over a device shows only that device's name, battery level and last reading.
-- Click a device in the right-click menu to show or hide it; the check mark shows its visibility. Choices are saved in `settings.json`.
-- Menu order: Taskbar indicator, Show on display and Remember last charge; Start with Windows and Check for updates; device list; Refresh now; Exit.
+- Hold the left mouse button on a device, drag it to a new position, and release to save the taskbar order.
+- Click a device in the right-click menu to show or hide it; the check mark shows its visibility. Choices are saved locally.
 - If your device does not show up, choose **Copy device report** in the menu. The IDs of connected USB devices are copied to the clipboard; paste the report wherever you want with Ctrl+V. No browser page is opened. The report contains no device paths, serial numbers or Bluetooth device names. It also listens for 10 seconds to the vendor channels of devices that are not supported yet and includes what they send; nothing is sent to any device. For a headset, one report while charging and one while not charging helps the most.
 - The app checks GitHub for the latest version 30 seconds after starting and every 6 hours after that. When a new version is out, it shows one notification. Clicking **Check for updates**, **New version: … — Install**, or the update notification downloads the official installer, checks its SHA-256 against the release checksums, and installs it in the background. The app closes during installation, restarts, and confirms the new version with an "Updated successfully" notification. Versions older than 1.4.7 need one final manual update to enable this flow.
 - Opening the menu silently refreshes update availability when the last successful check was over five minutes ago.
-- When already up to date, the result appears in the update menu item without a Windows notification. New-release and successful-installation notifications remain enabled.
+- When already up to date, the result appears in the update menu item. Wireless Battery displays update and low-battery notifications in a small pop-up.
 - "Start with Windows" manages the startup entry for your user account; clicking it again removes the check mark and the entry.
-- The interface follows the Windows display language for English, Spanish, and Turkish. Other languages use English.
-- A left click or double click does not open a window. Only the app's logo icon sits in the notification area.
-- While the right-click menu is open, a left or right click on the icon or the indicator closes it instead of reopening it.
+- The app includes English plus 21 localization packs and follows the Windows display language automatically.
+- While the right-click menu is open, a left or right click on the indicator closes it.
 - Device details appear after the pointer rests on the indicator for 1.2 seconds, and never while the menu is open.
 - Battery levels refresh automatically every 60 seconds. Taskbar and monitor changes are tracked separately.
 - After plugging in a new device, use **Refresh now** to scan right away.
 - If Windows reports a system battery, enable **PC battery** from the device list to show it on the taskbar.
-- **Remember last charge** is off by default. Enable it to keep disconnected devices' last readings visible in gray, including after an app restart. A known mouse with its receiver plugged in keeps its last reading visible during temporary read failures. Low battery alerts use current readings.
+- Disconnected devices keep their last reported battery level in gray, including after an app restart. To hide a device, uncheck it in the menu. Low battery alerts use current readings.
 
 <a name="supported-devices"></a>
 
@@ -83,21 +87,30 @@ If your device still doesn't appear, [send a device report](#bug-report).
 These models have built-in support in Wireless Battery.
 
 - **8BitDo** Ultimate 2 Wireless for PC
+- **AJAZZ** 2.4G 8K
 - **ASUS** ROG Harpe Ace Aim Lab Edition
+- **AttackShark** X11 / V3
 - **ATK** X1 SE
 - **AULA** F75 Max
+- **Endgame Gear** OP1w 4K v2
 - **HyperX** Cloud Alpha Wireless
 - **HyperX** Cloud Alpha 2 Wireless
 - **HyperX** Cloud III Wireless
 - **Logitech** G305 LIGHTSPEED
+- **Logitech** G535 LIGHTSPEED
 - **Logitech** G735 LIGHTSPEED
 - **Logitech** PRO X Wireless
 - **Logitech** PRO X2 SUPERSTRIKE
 - **Razer** BlackShark V3 Pro
+- **Razer** BlackShark V2 Pro
+- **Razer** Viper V2 Pro
 - **Sony** DualShock 4
 - **Sony** DualSense
 - **Sony** DualSense Edge
 - **SteelSeries** Apex Pro TKL Wireless
+- **SteelSeries** Aerox 5 Wireless
+- **SteelSeries** Arctis Nova 4
+- **IPI** PIAO / Float 88
 - **VXE** R1 / NordicMouse
 
 ### Known limitations
@@ -115,7 +128,7 @@ Is your device not showing up, or showing the wrong battery level? Let us know a
 2. Plug the device in to charge and choose **Copy device report** again.
 3. Open a [bug report][device-report] and paste both reports with Ctrl+V, together with the brand and model.
 
-[device-report]: https://github.com/cngksy/wireless-battery/issues/new?title=Device%20Support&body=Brand%20%2F%20model%3A%0A%0A%0AConnection%20%28USB%20receiver%20%2F%20Bluetooth%20%2F%20USB%20cable%29%3A%0A%0A%0ASoftware%20used%20%28if%20any%29%3A%0A%0A%0ABattery%20level%20shown%20by%20the%20device%20or%20its%20software%3A%0A%0A%0AReport%20while%20NOT%20charging%20%28right-click%20the%20Wireless%20Battery%20tray%20icon%20%3E%20Copy%20device%20report%2C%20wait%20for%20the%20%22Device%20report%20copied%20to%20clipboard%22%20notification%2C%20then%20paste%20here%20with%20Ctrl%2BV%29%3A%0A%0A%0AReport%20while%20charging%20%28plug%20in%20the%20device%2C%20right-click%20the%20Wireless%20Battery%20tray%20icon%20%3E%20Copy%20device%20report%2C%20wait%20for%20the%20%22Device%20report%20copied%20to%20clipboard%22%20notification%2C%20then%20paste%20here%20with%20Ctrl%2BV%29%3A%0A%0A%0A
+[device-report]: https://github.com/cngksy/wireless-battery/issues/new?title=Device%20Support&body=Brand%20%2F%20model%3A%0A%0A%0AConnection%20%28USB%20receiver%20%2F%20Bluetooth%20%2F%20USB%20cable%29%3A%0A%0A%0ASoftware%20used%20%28if%20any%29%3A%0A%0A%0ABattery%20level%20shown%20by%20the%20device%20or%20its%20software%3A%0A%0A%0AReport%20while%20NOT%20charging%20%28right-click%20the%20battery%20indicator%20in%20the%20taskbar%20%3E%20Copy%20device%20report%2C%20wait%20for%20the%20%22Device%20report%20copied%20to%20clipboard%22%20notification%2C%20then%20paste%20here%20with%20Ctrl%2BV%29%3A%0A%0A%0AReport%20while%20charging%20%28plug%20in%20the%20device%2C%20right-click%20the%20battery%20indicator%20in%20the%20taskbar%20%3E%20Copy%20device%20report%2C%20wait%20for%20the%20%22Device%20report%20copied%20to%20clipboard%22%20notification%2C%20then%20paste%20here%20with%20Ctrl%2BV%29%3A%0A%0A%0A
 
 Each report takes about 10 seconds. It contains only device IDs and the data your devices send on their own; no device paths, serial numbers or Bluetooth device names. Nothing is sent to your devices while the report is made. Opening an issue needs a free GitHub account.
 
@@ -123,29 +136,34 @@ Each report takes about 10 seconds. It contains only device IDs and the data you
 
 Battery readings, settings and error/layout logs are written to `%LOCALAPPDATA%\Wireless Battery`. Settings next to an older portable copy are moved there automatically on first run. The shared ZIP and the installer contain no personal settings or device reports.
 Depending on your menu choice, the app can add or remove a Windows startup entry for the current user only. It uploads no data, downloads and installs an update only when you click the update action, and never changes device settings or firmware.
-It uses GitHub's public API (api.github.com) to check this project's latest version. When you request an update, it also downloads the installer and checksums from this repository's release assets. No device, battery or personal information is sent. To turn off automatic checks, set `"CheckUpdates"` to `false` in `settings.json`.
+It uses GitHub's public API (api.github.com) to check this project's latest version. When you request an update, it also downloads the installer and checksums from this repository's release assets. No device, battery or personal information is sent.
 Only local devices, the G HUB WebSocket at 127.0.0.1:9010 and the 127.0.0.1 GG HTTPS services listed in `coreProps.json` are read. Remote servers, proxies or redirects are not accepted for the GG address; GG's local self-signed certificate is allowed for that request only.
 The EXE is built locally and is not digitally signed, so no antivirus can be guaranteed to stay silent. If Windows SmartScreen warns you, choose "More info → Run anyway".
 
 ## Source code and building
 
-The complete corresponding source code is in this repository; every release also has a "Source code" archive. `build.ps1` uses the C# compiler that ships with Windows. The logo and icon sources are in the `assets` folder.
+The complete corresponding source code is in this repository; every release also has a "Source code" archive. The main application is built with Rust and the x64 MSVC toolchain. The compatibility helper is built from the released 1.5.5 C# readers. The logo and icon sources are in the `assets` folder.
 
-    .\build.ps1
-    .\WirelessBattery.exe --test
-    .\WirelessBattery.exe --scan
-    .\WirelessBattery.exe --render
-    .\WirelessBattery.exe --report
+    cd rust
+    cargo test --locked
+    cargo build --release --locked
+    .\build-compat.ps1
 
-The installer is built with Inno Setup 6 from `installer.iss`.
+The installer is built with Inno Setup 6 from `rust/installer.iss`.
 
-`--test` writes the behavior checks to `test-results.txt`. `--scan` writes local device and battery reports, then exits. `--render` draws a small preview of the indicator from the current report. `--report` writes the same device report as the menu item to `device-report.txt`.
+`--scan` prints the current device readings. `--languages` lists the built-in languages. `--demo` draws sample indicators without querying hardware.
 
 ### Publishing a release
 
 Before publishing, scan the final `WirelessBattery-Setup.exe` and the `WirelessBattery.exe` from the portable ZIP with Microsoft Defender and submit both to VirusTotal. If a VirusTotal report already exists for the exact file, reuse it. Verify both report hashes against `SHA256.txt` and link the completed reports under **VirusTotal** in the release notes. Rebuilding or signing the files changes their hashes and requires scanning the final files again.
 
 Use the versioned GitHub release page for scan links in the README bundled with the installer and portable ZIP. After scanning the final files, update both direct links and the What's new summary at the top of the repository README in a documentation-only commit. Keep the release tag on the commit used to build the scanned files.
+
+## Contributors
+
+Thanks to everyone who has contributed code, device reports, or hardware testing. [Wireless Battery contributors](https://github.com/cngksy/wireless-battery/graphs/contributors)
+
+The [Rust implementation](rust/README.md) credits Ferloom's BatteryHub project and the original BatteryHub contributors. See the [device coverage comparison](rust/DEVICE-COVERAGE.md) for imported readers and remaining gaps.
 
 ## License and references
 

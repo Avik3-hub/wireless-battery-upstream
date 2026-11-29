@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -22,18 +20,24 @@ static class Program {
   if(args.Contains("--report")){var hid=Native.Scan();File.WriteAllText(Path.Combine(Root,"device-report.txt"),DeviceReport.Build(hid,Batteries.Poll(hid),Updates.Current.ToString(),Environment.OSVersion.VersionString)+Environment.NewLine+Environment.NewLine+DeviceReport.Listen(hid,DeviceReport.ListenSeconds*1000));return;}
   if(args.Contains("--test")){Environment.ExitCode=RegressionChecks.Run();return;}
   PrepareData();
-  using(var exitSignal=new EventWaitHandle(false,EventResetMode.AutoReset,"Local\\WirelessBatteryExit")){
+  using(var exitSignal=new EventWaitHandle(false,EventResetMode.AutoReset,"Local\\WirelessBatteryExit"))
+  using(var menuSignal=new EventWaitHandle(false,EventResetMode.AutoReset,"Local\\WirelessBatteryOpenMenu")){
    if(args.Contains("--exit")){exitSignal.Set();return;}
-   bool first;using(var mutex=new Mutex(true,"Local\\WirelessBatteryMonitor",out first)){if(!first)return;Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);Application.Run(new BatteryApp(exitSignal,args.FirstOrDefault(x=>x.StartsWith("--updated-from="))));}
+   string updatedFrom=args.FirstOrDefault(x=>x.StartsWith("--updated-from="));
+   if(!args.Contains("--background")&&updatedFrom==null)menuSignal.Set();
+   bool first;using(var mutex=new Mutex(true,"Local\\WirelessBatteryMonitor",out first)){
+    if(!first)return;
+    Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+    Application.Run(new BatteryApp(exitSignal,menuSignal,updatedFrom));
+   }
   }
  }
 }
 class BatteryApp:ApplicationContext {
- NotifyIcon main;ContextMenuStrip menu;WidgetManager widgets;UserSettings settings=UserSettings.Load();List<ToolStripItem> deviceItems=new List<ToolStripItem>();ToolStripSeparator devicesStart;
+ AppNotice notice;ContextMenuStrip menu;WidgetManager widgets;UserSettings settings=UserSettings.Load();List<ToolStripItem> deviceItems=new List<ToolStripItem>();ToolStripSeparator devicesStart;
  System.Windows.Forms.Timer timer,exitTimer;EventWaitHandle exitSignal;bool busy;bool disposed;List<BatteryState> states=new List<BatteryState>();HashSet<string> alerts=new HashSet<string>();
- [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
  MenuToggle menuToggle;
- public BatteryApp(EventWaitHandle signal,string updatedFrom=null){
+ public BatteryApp(EventWaitHandle signal,EventWaitHandle menuSignal,string updatedFrom=null){
   exitSignal=signal;
   states=Batteries.MergeReadings(new BatteryState[0],Program.SavedReadings(),DateTime.Now,false);menu=new ContextMenuStrip();
   menu.Items.Add("Wireless Battery").Enabled=false;menu.Items.Add(new ToolStripSeparator());
@@ -48,13 +52,11 @@ class BatteryApp:ApplicationContext {
    int width=displayMenu.DropDown.GetPreferredSize(Size.Empty).Width;
    displayMenu.DropDownDirection=MenuToggle.SubmenuDirection(itemBounds,width,workingArea);
   };
-  var remember=new ToolStripMenuItem(L.RememberLastCharge){Checked=settings.RememberLastCharge,CheckOnClick=true};
-  remember.CheckedChanged+=(s,e)=>{settings.RememberLastCharge=remember.Checked;settings.Save();ApplyVisibility();};
-  menu.Items.Add(remember);menu.Items.Add(new ToolStripSeparator());
+  menu.Items.Add(new ToolStripSeparator());
   try{Autostart.Set(settings.StartWithWindows);}catch{settings.StartWithWindows=false;}
   var startup=new ToolStripMenuItem(L.StartWithWindows){Checked=Autostart.IsEnabled(),CheckOnClick=true};
   bool changingStartup=false;
-  startup.CheckedChanged+=(s,e)=>{if(changingStartup)return;try{Autostart.Set(startup.Checked);settings.StartWithWindows=startup.Checked;settings.Save();}catch{changingStartup=true;startup.Checked=Autostart.IsEnabled();changingStartup=false;if(main!=null)Balloon("Wireless Battery",L.StartupError,ToolTipIcon.Warning,null);}};
+  startup.CheckedChanged+=(s,e)=>{if(changingStartup)return;try{Autostart.Set(startup.Checked);settings.StartWithWindows=startup.Checked;settings.Save();}catch{changingStartup=true;startup.Checked=Autostart.IsEnabled();changingStartup=false;Balloon("Wireless Battery",L.StartupError,ToolTipIcon.Warning,null);}};
   menu.Items.Add(startup);
   updateItem=new ToolStripMenuItem(L.CheckUpdates);updateItem.Click+=(s,e)=>{if(available!=null)InstallUpdate(available);else CheckUpdates(true);};menu.Items.Add(updateItem);
   menu.Items.Add(L.DeviceReport,null,(s,e)=>CopyDeviceReport());
@@ -63,15 +65,11 @@ class BatteryApp:ApplicationContext {
   menu.Items.Add(L.Refresh,null,(s,e)=>Refresh());
   menu.Items.Add(new ToolStripSeparator());menu.Items.Add(L.Exit,null,(s,e)=>ExitThread());
   // Device entries are rebuilt right before showing, so the menu size used for placement is final.
-  main=new NotifyIcon{Icon=MakeAppIcon(),Text="Wireless Battery • "+L.Scanning,Visible=true};
   menuToggle=new MenuToggle(menu){BeforeShow=()=>{RebuildDisplayMenu();RebuildDeviceMenu();if(settings.CheckUpdates&&(DateTime.UtcNow-lastUpdateCheck).TotalMinutes>=5)CheckUpdates(false,false);}};
-  main.MouseDown+=(s,e)=>menuToggle.Press();
-  main.MouseUp+=(s,e)=>menuToggle.Release(e.Button);
   widgets=new WidgetManager(menuToggle,settings.ShowWidget);
   ApplyVisibility();
   timer=new System.Windows.Forms.Timer{Interval=60000};timer.Tick+=(s,e)=>Refresh();timer.Start();Refresh();
-  exitTimer=new System.Windows.Forms.Timer{Interval=250};exitTimer.Tick+=(s,e)=>{if(exitSignal.WaitOne(0))ExitThread();};exitTimer.Start();
-  main.BalloonTipClicked+=(s,e)=>{if(balloonUrl!=null&&available!=null)InstallUpdate(available);};
+  exitTimer=new System.Windows.Forms.Timer{Interval=250};exitTimer.Tick+=(s,e)=>{if(exitSignal.WaitOne(0))ExitThread();else if(menuSignal.WaitOne(0))menuToggle.Open();};exitTimer.Start();
   // First automatic check shortly after start, then every six hours.
   Version previous;
   if(updatedFrom!=null&&Version.TryParse(updatedFrom.Substring("--updated-from=".Length),out previous)&&Updates.Current>previous){
@@ -79,14 +77,20 @@ class BatteryApp:ApplicationContext {
   }
   updateTimer=new System.Windows.Forms.Timer{Interval=30000};updateTimer.Tick+=(s,e)=>{updateTimer.Interval=6*60*60*1000;if(settings.CheckUpdates)CheckUpdates(false);};updateTimer.Start();
  }
- ToolStripMenuItem updateItem,displayMenu;UpdateInfo available;string balloonUrl;bool checkingUpdates;System.Windows.Forms.Timer updateTimer,updatedTimer;
- void Balloon(string title,string text,ToolTipIcon icon,string url){balloonUrl=url;main.ShowBalloonTip(url!=null?10000:5000,title,text,icon);}
+ ToolStripMenuItem updateItem,displayMenu;UpdateInfo available;bool checkingUpdates;System.Windows.Forms.Timer updateTimer,updatedTimer;
+ void Balloon(string title,string text,ToolTipIcon icon,string url){
+  if(notice!=null)notice.Close();
+  var update=url==null?null:available;
+  notice=new AppNotice(title,text,icon,update==null?(Action)null:()=>InstallUpdate(update));
+  notice.FormClosed+=(s,e)=>notice=null;
+  notice.Show();
+ }
  // Copies a list of connected HID devices (IDs, report sizes and product
  // names only: no paths, serials or Bluetooth names) to the clipboard.
  async void CopyDeviceReport(){
   string report;
   Balloon("Wireless Battery",L.DeviceReportListening(DeviceReport.ListenSeconds),ToolTipIcon.Info,null);
-  try{var snapshot=states.Where(settings.IncludesReading).ToList();report=await Task.Run(()=>{var hid=Native.Scan();return DeviceReport.Build(hid,snapshot,Updates.Current.ToString(),Environment.OSVersion.VersionString)+Environment.NewLine+Environment.NewLine+DeviceReport.Listen(hid,DeviceReport.ListenSeconds*1000);});}
+  try{var snapshot=states.Where(x=>!x.Stale||!x.Dimmed).ToList();report=await Task.Run(()=>{var hid=Native.Scan();return DeviceReport.Build(hid,snapshot,Updates.Current.ToString(),Environment.OSVersion.VersionString)+Environment.NewLine+Environment.NewLine+DeviceReport.Listen(hid,DeviceReport.ListenSeconds*1000);});}
   catch(Exception e){report="Wireless Battery "+Updates.Current+Environment.NewLine+"Scan failed: "+e.GetType().Name;}
   if(disposed)return;
   try{Clipboard.SetText(report);}catch{Balloon("Wireless Battery",L.DeviceReportError,ToolTipIcon.Warning,null);return;}
@@ -145,7 +149,7 @@ class BatteryApp:ApplicationContext {
  }
  void RebuildDeviceMenu(){
   foreach(var item in deviceItems){menu.Items.Remove(item);item.Dispose();}deviceItems.Clear();int index=menu.Items.IndexOf(devicesStart)+1;
-  foreach(var state in states.Where(settings.IncludesReading).OrderBy(x=>x.Name)){
+  foreach(var state in states.OrderBy(x=>x.Stale&&x.Dimmed).ThenBy(x=>x.Name)){
    string key=state.Key;var entry=new ToolStripMenuItem(state.Name+"  "+state.Level){Checked=settings.IsShown(state),ToolTipText=Widget.DeviceTooltip(state)};
    entry.Click+=(s,e)=>{settings.SetShown(key,!entry.Checked);entry.Checked=settings.IsShown(state);ApplyVisibility();};
    menu.Items.Insert(index++,entry);deviceItems.Add(entry);
@@ -153,9 +157,7 @@ class BatteryApp:ApplicationContext {
   if(deviceItems.Count==0){var item=new ToolStripMenuItem(L.NoDevices){Enabled=false};menu.Items.Insert(index++,item);deviceItems.Add(item);}
  }
  void ApplyVisibility(){
-  var readings=states.Where(settings.IncludesReading).ToList();
-  widgets.Update(readings.Where(settings.IsShown).ToList(),settings.ShowWidget,settings.TaskbarDisplays);
-  string trayText="Wireless Battery • "+L.DeviceCount(readings.Count);if(main.Text!=trayText)main.Text=trayText;
+  widgets.Update(states.Where(settings.IsShown).ToList(),settings.ShowWidget,settings.TaskbarDisplays);
  }
  async void Refresh(){if(busy||disposed)return;busy=true;try{
    var knownMouse=states.Find(x=>x.Key=="mouse"&&x.Percent>=0);
@@ -170,12 +172,46 @@ class BatteryApp:ApplicationContext {
    }
    ApplyVisibility();
    File.WriteAllText(Program.DataPath("battery-report.json"),new JavaScriptSerializer().Serialize(states));
-  }catch(Exception e){if(!disposed){main.Text="Wireless Battery • "+L.ReadError;try{File.WriteAllText(Program.DataPath("error.txt"),e.ToString());}catch{}}}finally{busy=false;}}
- static Icon MakeAppIcon(){using(var stream=System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("WirelessBattery.Icon"))using(var icon=new Icon(stream,16,16))return (Icon)icon.Clone();}
- protected override void ExitThreadCore(){disposed=true;timer.Stop();timer.Dispose();exitTimer.Stop();exitTimer.Dispose();updateTimer.Stop();updateTimer.Dispose();if(updatedTimer!=null)updatedTimer.Dispose();var appIcon=main.Icon;main.Visible=false;main.Dispose();appIcon.Dispose();widgets.Dispose();base.ExitThreadCore();}
+  }catch(Exception e){if(!disposed){try{File.WriteAllText(Program.DataPath("error.txt"),e.ToString());}catch{}}}finally{busy=false;}}
+ protected override void ExitThreadCore(){disposed=true;timer.Dispose();exitTimer.Dispose();updateTimer.Dispose();if(updatedTimer!=null)updatedTimer.Dispose();if(notice!=null)notice.Close();widgets.Dispose();menu.Dispose();base.ExitThreadCore();}
 }
 
-// Shared by the tray icon and every taskbar indicator: while the menu is open,
+// Lightweight notifications work in both the installed and portable app without a tray entry.
+sealed class AppNotice:Form {
+ readonly System.Windows.Forms.Timer timeout;
+ protected override bool ShowWithoutActivation {get{return true;}}
+ protected override CreateParams CreateParams {
+  get {var p=base.CreateParams;p.ExStyle|=0x08000000;return p;}
+ }
+ public AppNotice(string title,string text,ToolTipIcon icon,Action activate){
+  ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;FormBorderStyle=FormBorderStyle.None;
+  AutoScaleMode=AutoScaleMode.Dpi;
+  BackColor=SystemColors.Window;ForeColor=SystemColors.WindowText;
+  AccessibleName=title;
+  var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Padding=new Padding(12),CellBorderStyle=TableLayoutPanelCellBorderStyle.None};
+  layout.RowStyles.Add(new RowStyle(SizeType.Absolute,24));
+  layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+  var heading=new Label{Text=title,Dock=DockStyle.Fill,AutoEllipsis=true,
+   ForeColor=icon==ToolTipIcon.Warning?SystemColors.HotTrack:SystemColors.WindowText};
+  var body=new Label{Text=text,Dock=DockStyle.Fill};
+  layout.Controls.Add(heading,0,0);layout.Controls.Add(body,0,1);Controls.Add(layout);
+  var area=Screen.FromPoint(Cursor.Position).WorkingArea;
+  int width=Math.Min(370,area.Width-24);
+  int height=TextRenderer.MeasureText(text,Font,new Size(width-34,0),TextFormatFlags.WordBreak).Height+54;
+  Bounds=new Rectangle(area.Right-width-12,area.Bottom-height-12,width,height);
+  EventHandler click=(s,e)=>{Close();if(activate!=null)activate();};
+  foreach(Control control in new Control[]{this,layout,heading,body}){
+   control.Click+=click;
+   if(activate!=null)control.Cursor=Cursors.Hand;
+  }
+  timeout=new System.Windows.Forms.Timer{Interval=activate==null?6000:10000};
+  timeout.Tick+=(s,e)=>Close();
+  Shown+=(s,e)=>timeout.Start();
+ }
+ protected override void Dispose(bool disposing){if(disposing)timeout.Dispose();base.Dispose(disposing);}
+}
+
+// Shared by every taskbar indicator: while the menu is open,
 // any left or right click on them only closes it; a right click opens it only
 // when it was closed at the moment the button went down.
 class MenuToggle {
@@ -189,6 +225,7 @@ class MenuToggle {
  public void Press(){openAtPress=WasOpen(menu.Visible,(DateTime.UtcNow-closedAt).TotalMilliseconds);if(menu.Visible)menu.Close(ToolStripDropDownCloseReason.AppClicked);}
  public Action BeforeShow;
  public void Release(MouseButtons button){if(ShouldOpen(button,openAtPress,menu.Visible))ShowAt(Cursor.Position);}
+ public void Open(){if(!menu.Visible)ShowAt(Cursor.Position);}
  // Keeps the whole menu on the monitor that was clicked. Left to itself,
  // WinForms can push it onto a neighbouring monitor near a screen edge.
  public static Point MenuOrigin(Point cursor,Size menu,Rectangle screen){

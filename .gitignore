@@ -24,6 +24,9 @@
 !/Updates.cs
 !/UserSettings.cs
 !/Widget.cs
+!/rust/
+!/rust/**
+/rust/target/
 !/WindowsDevices.cs
 !/WindowsRuntimeBattery.cs
 !/app.manifest

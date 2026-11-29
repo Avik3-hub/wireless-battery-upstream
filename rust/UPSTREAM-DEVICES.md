@@ -1,0 +1,102 @@
+# Upstream device families
+
+This index records the model and family names in Ferloom's pinned [supported device table](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/e5ad2d92ac3dfa75a3af7f95bbf589a40ca5b068#supported-devices). Some rows cover several models or require a specific receiver, firmware, or connection. See the [Wireless Battery comparison](DEVICE-COVERAGE.md) for our validation status.
+
+- Logitech
+- SteelSeries
+- Razer
+- Razer Barracuda X (2022)
+- RAWM
+- ASUS ROG Pelta
+- Redragon (Areson)
+- Corsair
+- Endgame Gear 4K
+- MCHOSE keyboards (3033 receiver)
+- SinoWealth receiver
+- Corsair (Bragi)
+- ATK headsets (serial)
+- AULA / MCHOSE
+- ATK Mercury
+- ATK / VXE
+- Darmoshark
+- VGN / VXE / ATK keyboards (Evision)
+- Pulsar / Kysona / VXE / LAMZU (CompX)
+- Pulsar XS-1 TenZ
+- Scyrox / ATK 8K (CompX)
+- AULA mice
+- MCHOSE (newer mice)
+- MCHOSE G3 V2
+- AJAZZ AJ139 V2 MC; Smailwolf RS6; VGN Dragonfly 3 Pro
+- JBL Quantum 800
+- Jabra
+- Rongyuan receivers
+- SONiX keyboards
+- WLMOUSE
+- Ninjutso Sora V2
+- DriverCore mice (VID `373E`)
+- Flydigi
+- BEITONG KP70
+- Sony INZONE H5
+- Sony PULSE 3D
+- G-Wolves
+- Hitscan
+- AJAZZ 8K mice, AM Infinity 8K
+- GameSir
+- HyperX
+- HyperX Cloud II Core Wireless, Cloud III Wireless
+- HyperX Cloud II Wireless
+- HyperX Pulsefire Saga Pro, Haste 2 Wireless
+- HyperX Cloud Flight
+- HyperX (older headsets)
+- Logitech G321
+- Logitech G435
+- Logitech G PRO X 2, G522, ASTRO A20 X
+- Logitech G533
+- Logitech ASTRO A50 Gen 5
+- ASTRO A50 (Gen 4)
+- ZOWIE
+- NZXT Lift Elite
+- Keychron
+- Keyboards on the "Wireless 2.4G Dongle"
+- Keychron Nape Pro
+- ROCCAT
+- FNATIC
+- Attack Shark / Delux / Inphic
+- Sony
+- Steam Controller (2026)
+- Apple
+- Motorola Moto Buds
+- JBL Go 3 (and other portable speakers)
+- Bluetooth
+- Phones (Bluetooth), **experimental**
+- Generic HID
+- Xbox
+- Logitech ASTRO A50 X
+- ATK ZERO and other mice on the "8k NANO dongle-L"
+- MCHOSE L7 Ultra+
+- Machenike L7 Mix (L7 Arctic)
+- DAREU EK75 Pro
+- IPI PIAO mouse
+- MCHOSE X9
+- AJAZZ AK820 MAX, AULA F87 Pro V2C
+- AJAZZ AJ159P, MEETION mice
+- Logitech G735
+- HyperX Cloud Core Wireless
+- Audeze Maxwell, Maxwell 2
+- Fractal Design Scape
+- Incott 8K receiver
+- ASUS ROG / TUF mice
+- ASUS ROG mice and keyboards on the ROG OMNI RECEIVER
+- Razer BlackShark V3 X
+- MCHOSE V9 Pro 2
+- MCHOSE V9 Turbo+
+- DAREU EM901X; Fantech Helios Go XD5
+- Mice on the Niceboy MW400 receiver
+- Fantech Raigor III / II
+- Zaopin and ATK mice (CompX)
+- Razer Kraken V3 Pro
+- Rapoo VT9 PRO
+- Rapoo VT3 Max Gen2
+- Dark Project ME5 Pro
+- EWEADN X23 Pro
+- Force One Phantom PRO

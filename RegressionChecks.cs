@@ -31,7 +31,7 @@ static class RegressionChecks {
   var bluetoothProfiles=new List<BatteryState>{redmi};
   WindowsRuntimeBattery.MergeConnectedBluetooth(bluetoothProfiles,"windows:redmi-endpoint","REDMI Buds 8 Pro",0,-1,now);
   check(bluetoothProfiles.Count==1&&bluetoothProfiles[0].Key==redmi.Key&&bluetoothProfiles[0].Percent==100
-   &&bluetoothProfiles[0].Sample==now&&new UserSettings().IncludesReading(bluetoothProfiles[0]),
+   &&bluetoothProfiles[0].Sample==now&&new UserSettings().IsShown(bluetoothProfiles[0]),
    "A connected Bluetooth endpoint can confirm a battery reading from its hands-free profile");
   WindowsRuntimeBattery.MergeConnectedBluetooth(bluetoothProfiles,"windows:no-battery","Another headset",0,-1,now);
   check(bluetoothProfiles.Count==1,"A connected endpoint without a battery reading does not add an empty indicator");
@@ -60,16 +60,14 @@ static class RegressionChecks {
         && g735Percent==-1,"G735 rejects unavailable battery values");
   check(Batteries.IsVxeMouse(new HidInfo{Vid=0x373B,Pid=0x1273,Page=0xFF02,Usage=2,Input=17,Output=17})&&!Batteries.IsVxeMouse(new HidInfo{Vid=0x373B,Pid=0x1273,Page=1,Usage=2}),"VXE R1 Pro Max wired charging interface");
   var settings=new UserSettings();var device=new BatteryState{Key="example",BatterySupported=true};
-  check(!absent.Exists(settings.IncludesReading)&&settings.IncludesReading(fresh)&&settings.IncludesReading(waiting),
-   "Remember last charge defaults to off and leaves present devices visible");
-  settings.RememberLastCharge=true;
-  check(absent.TrueForAll(settings.IncludesReading),"Opting in shows cached readings for disconnected devices");
+  check(absent.TrueForAll(settings.IsShown),"Disconnected devices with a last reading remain visible by default");
   check(settings.IsShown(device),"Supported devices should be visible by default");
   settings.Devices[device.Key]=false;check(!settings.IsShown(device),"Unchecked device must be hidden");
   settings.Devices[device.Key]=true;check(settings.IsShown(device),"Second toggle must restore device");
   var json=new System.Web.Script.Serialization.JavaScriptSerializer();var restored=json.Deserialize<UserSettings>(json.Serialize(settings));
-  check(restored.IsShown(device)&&restored.RememberLastCharge,"Device visibility and memory settings survive serialization");
-  check(!json.Deserialize<UserSettings>("{\"ShowWidget\":true}").RememberLastCharge,"Older settings files keep memory off unless explicitly enabled");
+  check(restored.IsShown(device),"Device visibility survives serialization");
+  check(absent.TrueForAll(json.Deserialize<UserSettings>("{\"RememberLastCharge\":false}").IsShown),
+   "Older settings cannot turn off last readings globally");
   var localNow=DateTime.Now;
   var fromDisk=json.Deserialize<BatteryState>(json.Serialize(new BatteryState{Key="mouse",Name="Mouse only",Percent=95,Sample=localNow.AddMinutes(-1)}));
   var afterRestart=Batteries.MergeReadings(new BatteryState[0],new[]{fromDisk},localNow,false);
@@ -77,7 +75,7 @@ static class RegressionChecks {
   check(WindowsDevices.KindFromClass(0x0504,"Controller")=="Gamepad"&&WindowsDevices.KindFromClass(0x0540,"Keys")=="Klavye"&&WindowsDevices.KindFromClass(0x0580,"Mouse")=="Mouse","Bluetooth device classes");
   check(new BatteryState{Percent=60,Approximate=true}.Level=="60%","Approximate values must display without a tilde marker");
   check(new BatteryState{Percent=60,Approximate=true,LevelText="Orta"}.Level=="Orta","Gamepad's honest coarse level remains allowed");
-  check(Autostart.CommandFor(@"C:\Apps\WirelessBattery.exe")=="\"C:\\Apps\\WirelessBattery.exe\"","Autostart command must quote the executable path");
+  check(Autostart.CommandFor(@"C:\Apps\WirelessBattery.exe")=="\"C:\\Apps\\WirelessBattery.exe\" --background","Autostart quotes the executable path and keeps the menu closed");
   check(MenuToggle.ShouldOpen(System.Windows.Forms.MouseButtons.Right,false,false)&&!MenuToggle.ShouldOpen(System.Windows.Forms.MouseButtons.Right,true,false)&&!MenuToggle.ShouldOpen(System.Windows.Forms.MouseButtons.Right,false,true),"Second right-click must close rather than reopen the context menu");
   check(!MenuToggle.ShouldOpen(System.Windows.Forms.MouseButtons.Left,false,false),"Left click must never open the menu");
   check(MenuToggle.WasOpen(true,9999)&&MenuToggle.WasOpen(false,50)&&!MenuToggle.WasOpen(false,1000),"A menu auto-closed by the same click still counts as open"); 
@@ -311,13 +309,20 @@ static class RegressionChecks {
     thread.CurrentUICulture=System.Globalization.CultureInfo.GetCultureInfo(locale);
     var chargingTooltip=Widget.DeviceTooltip(new BatteryState{Name="Mouse",Percent=53,Charging=true,Sample=now,Status="USB HID"});
     check(L.DeviceReport=="Copiar informe del dispositivo"&&L.CheckUpdates=="Buscar actualizaciones"
-     &&L.DeviceCount(1)=="1 dispositivo"&&L.DeviceCount(2)=="2 dispositivos"
+     &&L.Refresh=="Actualizar ahora"
      &&chargingTooltip=="Mouse\nCargando: %53\nHora: 23:00\nFuente: USB HID",
      "Spanish menu labels and charging tooltip follow the display culture for "+locale);
    }
    thread.CurrentUICulture=System.Globalization.CultureInfo.GetCultureInfo("tr-TR");
    check(L.DeviceReport=="Cihaz raporunu kopyala","Turkish menu labels are preserved");
-   thread.CurrentUICulture=System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+   foreach(string locale in new[]{"de-DE","de-AT","de-CH"}){
+    thread.CurrentUICulture=System.Globalization.CultureInfo.GetCultureInfo(locale);
+    check(L.DeviceReport=="Gerätebericht kopieren"&&L.CheckUpdates=="Nach Updates suchen"
+     &&Widget.DeviceTooltip(new BatteryState{Name="Mouse",Percent=53,Charging=true,Sample=now,Status="USB HID"})
+      =="Mouse\nWird geladen: 53 %\nUhrzeit: 23:00\nQuelle: USB HID",
+     "German menu and charging tooltip follow "+locale);
+   }
+   thread.CurrentUICulture=System.Globalization.CultureInfo.GetCultureInfo("fr-FR");
    check(L.DeviceReport=="Copy device report","Other display languages still fall back to English");
   } finally { thread.CurrentUICulture=originalLanguage; }
   File.WriteAllText(Path.Combine(Program.Root,"test-results.txt"),count+" checks, "+failures.Count+" failures\n"+string.Join("\n",failures));

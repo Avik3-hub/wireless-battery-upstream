@@ -4,7 +4,7 @@ using Microsoft.Win32;
 public static class Autostart {
  const string RunKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
  const string ValueName="Wireless Battery";
- public static string CommandFor(string path){return "\""+path+"\"";}
+ public static string CommandFor(string path){return "\""+path+"\" --background";}
  public static bool IsEnabled(){
   try{using(var key=Registry.CurrentUser.OpenSubKey(RunKey)){return key!=null&&string.Equals(key.GetValue(ValueName) as string,CommandFor(System.Windows.Forms.Application.ExecutablePath),StringComparison.OrdinalIgnoreCase);}}catch{return false;}
  }
