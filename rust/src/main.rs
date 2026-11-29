@@ -7,6 +7,11 @@ mod preferences;
 mod support;
 mod updater;
 mod compatible;
+mod history;
+mod estimate;
+mod flyout;
+mod chart;
+mod setup;
 
 use wireless_battery::i18n;
 
@@ -24,6 +29,7 @@ fn main() {
         return;
     }
     i18n::set_language("auto");
+    wireless_battery::device::set_setup_poll(setup::poll);
     if mode.as_deref() == Some("--scan") {
         for reading in compatible::poll() {
             println!("{}\t{}\t{}", reading.name, reading.status_text(), reading.via);

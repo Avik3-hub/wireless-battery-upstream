@@ -60,6 +60,7 @@ pub mod logitech_g533;
 pub mod logitech_g735;
 pub mod logitech_prox2;
 pub mod machenike;
+pub mod magegee;
 pub mod mchose;
 pub mod mchose_g3;
 pub mod mchose_glw;

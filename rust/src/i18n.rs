@@ -197,12 +197,54 @@ pub fn pick(windows: &str, codes: &[String]) -> String {
         .unwrap_or_else(|| "en".into())
 }
 
-/// Windows' display language ("pl-PL").
+/// Windows' display language ("pl-PL", "tr-TR", …).
+///
+/// Prefers the first entry from `GetUserPreferredUILanguages` (the Windows display language
+/// list), then falls back to `GetUserDefaultUILanguage`.
 pub fn windows_language() -> String {
-    use windows::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName};
-    let mut buf = [0u16; 85];
-    let n = unsafe { LCIDToLocaleName(GetUserDefaultUILanguage() as u32, Some(&mut buf), 0) };
-    if n <= 1 { "en-US".into() } else { String::from_utf16_lossy(&buf[..n as usize - 1]) }
+    use windows::Win32::Globalization::{
+        GetUserDefaultUILanguage, GetUserPreferredUILanguages, LCIDToLocaleName, MUI_LANGUAGE_NAME,
+    };
+    // Preferred UI languages (display language). Buffer holds concatenated NUL-terminated names
+    // ending with an extra NUL.
+    unsafe {
+        let mut num = 0u32;
+        let mut chars = 0u32;
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut num, None, &mut chars).is_ok()
+            && chars > 1
+        {
+            let mut buf = vec![0u16; chars as usize];
+            if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut num, Some(windows::core::PWSTR(buf.as_mut_ptr())), &mut chars).is_ok() {
+                let end = buf.iter().position(|&c| c == 0).unwrap_or(0);
+                if end > 0 {
+                    return String::from_utf16_lossy(&buf[..end]);
+                }
+            }
+        }
+        let mut buf = [0u16; 85];
+        let n = LCIDToLocaleName(GetUserDefaultUILanguage() as u32, Some(&mut buf), 0);
+        if n <= 1 {
+            "en-US".into()
+        } else {
+            String::from_utf16_lossy(&buf[..n as usize - 1])
+        }
+    }
+}
+
+/// `true` for "" / "auto" (case-insensitive): follow the Windows display language.
+pub fn is_auto_choice(choice: &str) -> bool {
+    let t = choice.trim();
+    t.is_empty() || t.eq_ignore_ascii_case("auto")
+}
+
+/// Resolves a menu/preference choice to a built-in (or user) language code.
+/// `""` and `"auto"` pick from `windows` via [`pick`]; anything else is used as-is.
+pub fn resolve_choice(choice: &str, windows: &str, codes: &[String]) -> String {
+    if is_auto_choice(choice) {
+        pick(windows, codes)
+    } else {
+        choice.to_string()
+    }
 }
 
 struct Current {
@@ -213,15 +255,11 @@ struct Current {
 
 static CURRENT: RwLock<Option<Current>> = RwLock::new(None);
 
-/// Switches the program to a language: a code from `available()`, or "" for Windows' language.
-/// Returns the code in use.
+/// Switches the program to a language: a code from `available()`, or `""` / `"auto"` for
+/// Windows' display language. Returns the code in use.
 pub fn set_language(choice: &str) -> String {
-    let code = if choice.is_empty() {
-        let codes: Vec<String> = available().into_iter().map(|(c, _)| c).collect();
-        pick(&windows_language(), &codes)
-    } else {
-        choice.to_string()
-    };
+    let codes: Vec<String> = available().into_iter().map(|(c, _)| c).collect();
+    let code = resolve_choice(choice, &windows_language(), &codes);
     let texts = load(&code);
     let decimal = decimal_in(&code, &user_dir());
     if let Ok(mut c) = CURRENT.write() {
@@ -460,8 +498,32 @@ mod tests {
         assert_eq!(pick("zh-Hant-HK", &codes), "zh-TW");
         assert_eq!(pick("zh-SG", &codes), "zh-CN");
         assert_eq!(pick("de-AT", &codes), "de");
+        assert_eq!(pick("de-DE", &codes), "de");
+        assert_eq!(pick("tr-TR", &codes), "tr");
         assert_eq!(pick("ro-RO", &codes), "ro");
         assert_eq!(pick("fi-FI", &codes), "en");
+    }
+
+    #[test]
+    fn auto_choice_follows_windows_display_language() {
+        let codes: Vec<String> = BUILT_IN.iter().map(|(c, _)| c.to_string()).collect();
+        // main.rs calls set_language("auto"); "" is the documented alias.
+        assert!(is_auto_choice(""));
+        assert!(is_auto_choice("auto"));
+        assert!(is_auto_choice("AUTO"));
+        assert!(is_auto_choice(" auto "));
+        assert!(!is_auto_choice("de"));
+        assert!(!is_auto_choice("en"));
+        assert_eq!(resolve_choice("auto", "tr-TR", &codes), "tr");
+        assert_eq!(resolve_choice("", "de-DE", &codes), "de");
+        assert_eq!(resolve_choice("AUTO", "de-AT", &codes), "de");
+        assert_eq!(resolve_choice("auto", "fi-FI", &codes), "en"); // no Finnish pack
+        // An explicit code must not be overridden by Windows.
+        assert_eq!(resolve_choice("de", "tr-TR", &codes), "de");
+        // Regression: treating "auto" as a language code left texts empty → English UI.
+        assert!(load("auto").is_empty());
+        assert!(!load("tr").is_empty());
+        assert!(!load("de").is_empty());
     }
 
     #[test]

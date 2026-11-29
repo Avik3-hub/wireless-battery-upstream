@@ -1,4 +1,4 @@
-# Wireless Battery 2.0.0
+# Wireless Battery 2.0.1
 
 Battery levels of your wireless headset, mouse, keyboard and controller, right on the Windows 10/11 taskbar.
 
@@ -16,20 +16,17 @@ Battery levels of your wireless headset, mouse, keyboard and controller, right o
 
 **Download:** https://github.com/cngksy/wireless-battery/releases/latest — `WirelessBattery-Setup.exe` (recommended) or `WirelessBattery-portable.zip`. No GitHub account needed.
 
-- **Wireless Battery - Setup:** [VirusTotal report](https://www.virustotal.com/gui/file/7f086cd33ce99a78e6e46b788f234fdcc994c35a5e60651814f28aa6b21113d7)
-- **Wireless Battery - Portable:** [VirusTotal report](https://www.virustotal.com/gui/file/06477638d9919b9eb330708eff82dea8a3c8e9a83303ed3eebcb6fe719afeca5)
+- **Wireless Battery - Setup:** [VirusTotal report](https://www.virustotal.com/gui/file/e3a2ecd762cad189e4e798679e93769b9a9f10d2cb1b5b65d3c26e5b02fcef70)
+- **Wireless Battery - Portable:** [VirusTotal report](https://www.virustotal.com/gui/file/0e789caec784851b83b16b6e95bcd4acf0195b41036f7881699cb1c3346483e4)
 
-## What's new in 2.0.0
+## What's new in 2.0.1
 
-- Rebuilt the application in **Rust** for a smaller background footprint and more efficient device polling.
-- Greatly expanded native device support by combining Wireless Battery's verified readers with the pinned BatteryHub/Ferloom driver set. The previous 1.5.5 reader remains bundled as a compatibility fallback for already verified devices.
-- Hold a device indicator, drag it, and release to arrange devices directly on the taskbar.
-- Charging indicators and lightning marks are green; a discharging device at 25% or below turns red.
-- Disconnected devices keep their last reading in gray by default.
-- Added 21 localization packs alongside English, selected automatically from the Windows display language.
-- Added or expanded support for IPI PIAO / Float 88, SteelSeries Arctis Nova 4, Aerox 5, Razer BlackShark V2 Pro, Viper V2 Pro, AJAZZ 2.4G 8K, AttackShark X11/V3 and Endgame Gear OP1w 4K v2. Hardware confirmation is still requested for newly reported models.
+- Merge cable + receiver dual-path duplicates into one tray entry (ATK X1 SE Nearlink / USB-C and the same CompX pattern).
+- Fix SteelSeries Arctis Nova 4 battery (discrete 0–4; matches GG) and keep one Nova 4 entry across dongle and USB-C charging.
+- Add MageGee Light87 support (`056D:C077` / `28E9:307E`).
+- Flyout hover highlights; **Settings >** custom dark cascade to the left on hover (flyout stays open); right-click menu dismiss on outside click.
 
-[Read the full release notes](https://github.com/cngksy/wireless-battery/releases/tag/v2.0.0)
+[Read the full release notes](https://github.com/cngksy/wireless-battery/releases/tag/v2.0.1)
 
 The installer upgrades the existing Wireless Battery installation for your user account; it does not install a second application. It needs no administrator rights and adds a Start menu shortcut and an uninstaller. For portable use, extract the ZIP and run `WirelessBattery.exe`.
 Before installing or updating, any running copy of Wireless Battery is closed automatically and safely; there is no need to choose Exit from the tray menu first.
@@ -44,7 +41,7 @@ Before installing or updating, any running copy of Wireless Battery is closed au
 
 ![Details shown when hovering over a device](docs/hover.png)
 
-**Right-click menu.** Right-click the battery indicator to open the menu. From there you can show or hide each device, turn the indicator off, and manage starting with Windows and update checks. You can also open Wireless Battery from Start or launch the portable EXE again to access the menu when the indicator is hidden.
+**Right-click menu.** Right-click the battery indicator to open the menu. From there you can show or hide each device, turn the indicator off, and manage starting with Windows and update checks. When **Show on the taskbar** is off, a system tray (notification area) icon stays visible so you can open the flyout or menu without relaunching.
 
 ![Right-click menu](docs/menu.png)
 
@@ -154,6 +151,8 @@ The installer is built with Inno Setup 6 from `rust/installer.iss`.
 `--scan` prints the current device readings. `--languages` lists the built-in languages. `--demo` draws sample indicators without querying hardware.
 
 ### Publishing a release
+
+**Maintainer gate (golden rule):** never ship Setup/Portable without a clean Windows Defender scan and VirusTotal reports for both EXEs, with VT links and SHA-256 in the release notes **and** this README. Follow [`docs/release-checklist.md`](docs/release-checklist.md) for the exact Defender commands and step order.
 
 Before publishing, scan the final `WirelessBattery-Setup.exe` and the `WirelessBattery.exe` from the portable ZIP with Microsoft Defender and submit both to VirusTotal. If a VirusTotal report already exists for the exact file, reuse it. Verify both report hashes against `SHA256.txt` and link the completed reports under **VirusTotal** in the release notes. Rebuilding or signing the files changes their hashes and requires scanning the final files again.
 

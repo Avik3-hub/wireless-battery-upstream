@@ -1,3 +1,6 @@
+# Release reminder: after building Setup + Portable for a GitHub release, follow
+# docs/release-checklist.md (Windows Defender scan, VirusTotal, update notes + README)
+# before publishing. Do not ship if Defender flags.
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'

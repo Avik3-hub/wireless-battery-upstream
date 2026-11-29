@@ -438,6 +438,7 @@ pub fn poll_hardware(ids: &[(u16, u16)]) -> Vec<DeviceStatus> {
     drivers::piao::poll(&mut ctx);
     drivers::dareu::poll(&mut ctx);
     drivers::dareu_em901x::poll(&mut ctx);
+    drivers::magegee::poll(&mut ctx);
     drivers::niceboy::poll(&mut ctx);
     drivers::raigor::poll(&mut ctx);
     drivers::fractal::poll(&mut ctx);
@@ -448,8 +449,19 @@ pub fn poll_hardware(ids: &[(u16, u16)]) -> Vec<DeviceStatus> {
     drivers::machenike::poll(&mut ctx);
     drivers::eweadn_x23::poll(&mut ctx);
     drivers::playstation::poll(&mut ctx);
+    // Local user-taught profiles from the flyout setup wizard (bin crate wires this via hook).
+    if let Some(poll_setup) = SETUP_POLL.get() {
+        poll_setup(&mut ctx);
+    }
     drivers::generic::poll(&mut ctx);
     ctx.out
+}
+
+static SETUP_POLL: std::sync::OnceLock<fn(&mut PollContext)> = std::sync::OnceLock::new();
+
+/// Lets the binary register the local device-profile poller without a circular crate dependency.
+pub fn set_setup_poll(poll: fn(&mut PollContext)) {
+    let _ = SETUP_POLL.set(poll);
 }
 
 /// What to do with a device that was shown before but is missing from the latest read.
@@ -480,10 +492,55 @@ pub fn missing_device(hw: Option<(u16, u16)>, hw_present: bool, grace_sec: u32, 
     }
 }
 
+/// Keeps a previously shown device when this poll did not return it.
+///
+/// - Receiver still plugged, first quiet poll: keep the live reading (transient HID miss).
+/// - Receiver still plugged, later misses: dimmed asleep (last level, "uykuda").
+/// - Hardware gone / Bluetooth / XInput: keep last level gray as disconnected forever
+///   (user can hide it from the menu). Matches the documented 2.0.0 tray behavior.
+pub fn retain_missing_device(previous: DeviceStatus, missed: u8, plugged: bool) -> Option<DeviceStatus> {
+    if previous.percent < 0 && previous.level_text.is_empty() {
+        return None;
+    }
+    if plugged {
+        return Some(if missed <= 1 {
+            previous
+        } else {
+            DeviceStatus {
+                asleep: true,
+                connected: true,
+                charging: false,
+                ..previous
+            }
+        });
+    }
+    Some(DeviceStatus {
+        charging: false,
+        connected: false,
+        asleep: false,
+        ..previous
+    })
+}
+
 /// Whether a HID product (vid, pid) was present in the latest device enumeration.
 pub fn hid_present(id: (u16, u16)) -> bool {
     let cache = HID_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     cache.as_ref().is_some_and(|c| c.colls.iter().any(|c| (c.vid, c.pid) == id))
+}
+
+/// Fresh plug check via current HID interface paths (not the 10‑minute collection cache).
+/// Use this to decide "receiver unplugged" vs "device asleep".
+pub fn hid_plugged(id: (u16, u16)) -> bool {
+    let (vid, pid) = id;
+    let needle = format!("VID_{vid:04X}&PID_{pid:04X}");
+    hid::interface_paths().iter().any(|path| path.to_ascii_uppercase().contains(&needle))
+}
+
+/// Drops the HID collection cache so the next poll re-enumerates (USB plug/unplug).
+pub fn invalidate_hid_cache() {
+    let mut cache = HID_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    *cache = None;
+    crate::drivers::sdi::forget_containers();
 }
 
 /// Queries every supported device, enumerating them first. Blocking (a second or two); call from a
@@ -622,6 +679,7 @@ fn poll_with(colls: Vec<HidColl>) -> Vec<DeviceStatus> {
     drivers::piao::poll(&mut ctx);
     drivers::dareu::poll(&mut ctx);
     drivers::dareu_em901x::poll(&mut ctx);
+    drivers::magegee::poll(&mut ctx);
     drivers::niceboy::poll(&mut ctx);
     drivers::raigor::poll(&mut ctx);
     drivers::fractal::poll(&mut ctx);
@@ -701,5 +759,38 @@ mod missing_tests {
     #[test]
     fn bluetooth_devices_disappear_when_disconnected() {
         assert_eq!(missing_device(None, false, 300, 1, 150), Missing::Remove);
+    }
+
+    #[test]
+    fn tray_keeps_unplugged_devices_as_disconnected() {
+        let previous = DeviceStatus {
+            key: "headset".into(),
+            name: "Headset".into(),
+            percent: 42,
+            hw: RX,
+            connected: true,
+            ..Default::default()
+        };
+        let kept = retain_missing_device(previous.clone(), 1, false).unwrap();
+        assert!(!kept.connected && !kept.asleep && kept.percent == 42);
+        let kept_late = retain_missing_device(previous, 99, false).unwrap();
+        assert!(!kept_late.connected && !kept_late.asleep && kept_late.percent == 42);
+    }
+
+    #[test]
+    fn tray_marks_silent_plugged_devices_asleep() {
+        let previous = DeviceStatus {
+            key: "mouse".into(),
+            name: "Mouse".into(),
+            percent: 88,
+            hw: RX,
+            connected: true,
+            charging: true,
+            ..Default::default()
+        };
+        let first = retain_missing_device(previous.clone(), 1, true).unwrap();
+        assert!(first.connected && !first.asleep && first.charging);
+        let later = retain_missing_device(previous, 2, true).unwrap();
+        assert!(later.connected && later.asleep && !later.charging && later.percent == 88);
     }
 }

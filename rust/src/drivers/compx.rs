@@ -29,7 +29,10 @@ const LEN: usize = 17;
 const REPORT: u8 = 0x08;
 pub const CMD_STATUS: u8 = 0x03;
 pub const CMD_POWER: u8 = 0x04;
-const REPLY_MS: u64 = 300;
+// The verified VXE/Nordic receivers can take a little over 300 ms to answer.
+// Keep the timeout aligned with the released C# reader; a shorter timeout made
+// an active mouse look disconnected even while its receiver was still in use.
+const REPLY_MS: u64 = 650;
 /// Nothing answered at all (receiver without this protocol, or link down): ask again after this.
 const SILENT_QUERY_EVERY: Duration = Duration::from_secs(60);
 
@@ -46,7 +49,7 @@ const fn p(vid: u16, pid: u16, name: &'static str, group: &'static str, cable: b
     Product { vid, pid, name, group, cable }
 }
 
-const PRODUCTS: [Product; 26] = [
+const PRODUCTS: [Product; 27] = [
     p(0x3554, 0xF5BC, "Dark Project ME5 Pro", "darkproject-me5", false),
     p(0x3554, 0xF508, "Pulsar mouse", "pulsar1k", false),
     p(0x3554, 0xF509, "Pulsar mouse", "pulsar4k", false),
@@ -67,9 +70,10 @@ const PRODUCTS: [Product; 26] = [
     // Zaopin ZPW MAX 8K receiver: confirmed on hardware by Joule (MIT, github.com/DillanCidral/Joule,
     // CompxProvider and docs/supported-devices.md); other Zaopin mice share it.
     p(0x3554, 0xF527, "Zaopin mouse", "zaopin8k", false),
-    // ATK NK receiver: measured on an ATK A9 SE by HaloBattery (providers/pulsar.py, issue #347),
-    // also listed by Joule; other ATK mice share it.
-    p(0x373B, 0x10C9, "ATK mouse", "atk10c9", false),
+    // ATK NK / Nearlink receiver (373B:10C9) and the ATK X1 SE USB-C identity (373B:1107,
+    // product string "ATK X1 SE Nearlink"). Same physical mouse: one tray entry.
+    p(0x373B, 0x10C9, "ATK X1 SE", "atk10c9", false),
+    p(0x373B, 0x1107, "ATK X1 SE", "atk10c9", true),
     // Pulsar XS-1 8K Gen.2 receiver and its wired TenZ identity; both use report 8.
     p(0x3710, 0x5406, "Pulsar TenZ", "pulsar-xs1", false),
     // 3710:3415 / interface 1 / FF02:0002 (17-byte reports), verified with the original BatteryHub.
@@ -174,19 +178,43 @@ fn key(prod: &Product) -> String {
 }
 
 fn presence_anchor(ctx: &PollContext, prod: &Product, vid: u16, pid: u16) -> (u16, u16) {
-    if prod.cable && vid == 0x3710 && ctx.colls.iter().any(|c| c.vid == vid && c.pid == 0x5406) { (vid, 0x5406) } else { (vid, pid) }
+    if !prod.cable {
+        return (vid, pid);
+    }
+    // Prefer the receiver as the presence anchor so last-known grace survives cable unplug.
+    if vid == 0x3710 && ctx.colls.iter().any(|c| c.vid == vid && c.pid == 0x5406) {
+        return (vid, 0x5406);
+    }
+    if prod.group == "atk10c9" && ctx.colls.iter().any(|c| c.vid == 0x373B && c.pid == 0x10C9) {
+        return (0x373B, 0x10C9);
+    }
+    (vid, pid)
 }
 
 fn add_or_merge(ctx: &mut PollContext, mut s: DeviceStatus, prod: &Product, vid: u16, pid: u16) {
     if let Some(existing) = ctx.out.iter_mut().find(|o| o.key == s.key) {
-        if prod.cable && (vid == 0x3710 || prod.group == "r1pro") {
+        // Cable + receiver share `group` / `key`. Prefer the live cable reading (charging)
+        // over a stale or radio reading so one mouse never becomes two tray entries.
+        if prod.cable {
             existing.percent = s.percent;
             existing.millivolts = s.millivolts;
             existing.charging = s.charging;
             existing.via = std::mem::take(&mut s.via);
-            if prod.group == "r1pro" { existing.hw = s.hw; }
-        } else {
+            existing.name = std::mem::take(&mut s.name);
+            existing.connected = true;
+            existing.asleep = false;
+            if prod.group == "r1pro" {
+                existing.hw = s.hw;
+            }
+        } else if existing.via == "USB cable" && existing.connected && !existing.asleep {
             existing.charging |= s.charging;
+        } else {
+            existing.percent = s.percent;
+            existing.millivolts = s.millivolts;
+            existing.charging |= s.charging;
+            existing.via = std::mem::take(&mut s.via);
+            existing.connected = true;
+            existing.asleep = false;
         }
         ctx.claim(vid, pid);
     } else {
@@ -225,7 +253,10 @@ pub fn poll(ctx: &mut PollContext) {
         {
             let mut g = NEXT_TRY.lock().unwrap_or_else(|e| e.into_inner());
             let m = g.get_or_insert_with(HashMap::new);
-            if reading.is_none() {
+            // Do not put the verified R1 receiver into the one-minute silent
+            // backoff. A transient missed frame must not force the following
+            // taskbar poll to reuse an artificial "disconnected" state.
+            if reading.is_none() && prod.group != "r1pro" {
                 m.insert((vid, pid), Instant::now() + SILENT_QUERY_EVERY);
             } else {
                 m.remove(&(vid, pid));
@@ -238,9 +269,13 @@ pub fn poll(ctx: &mut PollContext) {
             continue;
         };
         let logical_key = key(prod);
-        // Pulsar's reply byte 7 is authoritative for both USB and radio. Other cable drivers may
-        // omit that bit, so preserve their established cable-means-powered behavior.
-        let charging = if vid == 0x3710 || prod.group == "r1pro" { power } else { power || prod.cable };
+        // Pulsar / VXE / ATK X1 SE reply byte 7 is authoritative for both USB and radio. Other
+        // cable drivers may omit that bit, so preserve their established cable-means-powered behavior.
+        let charging = if vid == 0x3710 || prod.group == "r1pro" || prod.group == "atk10c9" {
+            power
+        } else {
+            power || prod.cable
+        };
         // Keep the receiver as the presence anchor when it is also plugged in. That gives the
         // last-known reading its grace period if the mouse briefly reconnects after cable removal.
         let s = DeviceStatus {
@@ -414,6 +449,55 @@ mod tests {
         assert_eq!(ctx.out[0].key, "compx:pulsar-xs1");
         assert_eq!(ctx.out[0].via, "USB cable");
         assert!(ctx.out[0].charging);
+        assert_eq!(ctx.out[0].hw, Some((receiver.vid, receiver.pid)));
+        assert!(ctx.is_claimed(cable.vid, cable.pid));
+    }
+
+    #[test]
+    fn atk_x1_se_cable_and_nearlink_receiver_are_one_mouse() {
+        let receiver = PRODUCTS.iter().find(|p| p.vid == 0x373B && p.pid == 0x10C9).unwrap();
+        let cable = PRODUCTS.iter().find(|p| p.vid == 0x373B && p.pid == 0x1107).unwrap();
+        assert_eq!(key(receiver), key(cable));
+        assert_eq!(key(receiver), "compx:atk10c9");
+        assert!(!receiver.cable && cable.cable);
+
+        let mut ctx = PollContext::default();
+        ctx.colls.push(HidColl { vid: receiver.vid, pid: receiver.pid, ..Default::default() });
+        ctx.add(
+            DeviceStatus {
+                key: key(receiver),
+                name: "ATK mouse".into(),
+                percent: 70,
+                charging: false,
+                via: "2.4 GHz receiver".into(),
+                hw: Some((receiver.vid, receiver.pid)),
+                ..Default::default()
+            },
+            receiver.vid,
+            receiver.pid,
+        );
+        assert_eq!(presence_anchor(&ctx, cable, cable.vid, cable.pid), (receiver.vid, receiver.pid));
+        add_or_merge(
+            &mut ctx,
+            DeviceStatus {
+                key: key(cable),
+                name: "ATK X1 SE Nearlink".into(),
+                percent: 90,
+                charging: true,
+                via: "USB cable".into(),
+                hw: Some((cable.vid, cable.pid)),
+                ..Default::default()
+            },
+            cable,
+            cable.vid,
+            cable.pid,
+        );
+        assert_eq!(ctx.out.len(), 1);
+        assert_eq!(ctx.out[0].key, "compx:atk10c9");
+        assert_eq!(ctx.out[0].name, "ATK X1 SE Nearlink");
+        assert_eq!(ctx.out[0].via, "USB cable");
+        assert_eq!(ctx.out[0].percent, 90);
+        assert!(ctx.out[0].charging && ctx.out[0].connected && !ctx.out[0].asleep);
         assert_eq!(ctx.out[0].hw, Some((receiver.vid, receiver.pid)));
         assert!(ctx.is_claimed(cable.vid, cable.pid));
     }

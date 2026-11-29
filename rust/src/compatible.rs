@@ -9,9 +9,9 @@ use wireless_battery::device::{self, DeviceKind, DeviceStatus};
 // Exact IDs from the released C# readers. Any connection path below that did
 // not produce a fresh native reading gets the released reader as a fallback.
 const LEGACY_IDS: &[(u16, u16)] = &[
-    (0x1532, 0x0577), (0x03F0, 0x098D), (0x03F0, 0x08BE), (0x03F0, 0x05B7), (0x03F0, 0x06B7),
+    (0x1532, 0x0577), (0x1532, 0x0576), (0x03F0, 0x098D), (0x03F0, 0x08BE), (0x03F0, 0x05B7), (0x03F0, 0x06B7),
     (0x05AC, 0x024F), (0x0B05, 0x1A92), (0x0B05, 0x1ACE), (0x1038, 0x1630), (0x1038, 0x1632), (0x1038, 0x1633),
-    (0x3554, 0xF58A), (0x3554, 0xF58C), (0x373B, 0x1272), (0x373B, 0x1273), (0x373B, 0x10C9),
+    (0x3554, 0xF58A), (0x3554, 0xF58C), (0x373B, 0x1272), (0x373B, 0x1273), (0x373B, 0x10C9), (0x373B, 0x1107),
     (0x2DC8, 0x310A), (0x2DC8, 0x310B), (0x2DC8, 0x301A), (0x2DC8, 0x301B),
     (0x046D, 0x0ABA), (0x046D, 0x0AD8), (0x046D, 0xC52B), (0x046D, 0xC52E), (0x046D, 0xC52F),
     (0x046D, 0xC531), (0x046D, 0xC532), (0x046D, 0xC537), (0x046D, 0xC539), (0x046D, 0xC53A),
@@ -29,6 +29,7 @@ pub fn poll() -> Vec<DeviceStatus> {
     if legacy_needed && let Some(legacy) = run_legacy() {
         merge(&mut readings, legacy);
     }
+    collapse_duplicates(&mut readings);
     readings
 }
 
@@ -55,6 +56,16 @@ fn run_legacy() -> Option<Vec<DeviceStatus>> {
     result
 }
 
+fn legacy_key(key: &str, name: &str) -> String {
+    if key == "mouse" && name == "VXE R1 / NordicMouse" {
+        return "compx:r1pro".into();
+    }
+    if key == "mouse" && atk_x1_se_alias(&normalize(name)) {
+        return "compx:atk10c9".into();
+    }
+    format!("legacy:{key}")
+}
+
 fn read(path: &std::path::Path) -> Option<Vec<DeviceStatus>> {
     let mut bytes = Vec::new();
     std::fs::File::open(path).ok()?.take(512 * 1024).read_to_end(&mut bytes).ok()?;
@@ -65,13 +76,13 @@ fn read(path: &std::path::Path) -> Option<Vec<DeviceStatus>> {
         if !(0..=100).contains(&percent) { return None }
         let key = row["Key"].as_str()?;
         if key == "system" || key.starts_with("system:") { return None }
+        let name = row["Name"].as_str()?;
         let source = row["Status"].as_str().unwrap_or_default();
         let via = ["G HUB", "SteelSeries GG", "Razer USB HID", "HyperX USB HID", "USB HID", "HID++", "Windows Bluetooth", "Windows XInput", "Windows Gaming Input"]
-            .into_iter().find(|name| source.contains(name)).unwrap_or("Windows");
+            .into_iter().find(|label| source.contains(label)).unwrap_or("Windows");
         Some(DeviceStatus {
-            key: if key == "mouse" && row["Name"].as_str() == Some("VXE R1 / NordicMouse") { "compx:r1pro".into() }
-                 else { format!("legacy:{key}") },
-            name: row["Name"].as_str()?.into(), via: via.into(), percent: percent as i32,
+            key: legacy_key(key, name),
+            name: name.into(), via: via.into(), percent: percent as i32,
             level_text: row["LevelText"].as_str().unwrap_or_default().into(),
             charging: row["Charging"].as_bool() == Some(true),
             kind: match row["Kind"].as_str() {
@@ -84,23 +95,95 @@ fn read(path: &std::path::Path) -> Option<Vec<DeviceStatus>> {
     }).collect())
 }
 
+fn atk_x1_se_alias(normalized: &str) -> bool {
+    matches!(
+        normalized,
+        "atk mouse" | "atk x1 se" | "atk x1 se nearlink" | "nearlink mouse" | "atk wireless mouse"
+    ) || normalized.starts_with("atk x1 se")
+}
+
 fn normalize(name: &str) -> String {
     let name = name.to_ascii_lowercase();
     let name = name.strip_prefix("logitech ").unwrap_or(&name);
+    let name = name.strip_prefix("steelseries ").unwrap_or(name);
     let name = name.strip_suffix(" wireless gaming mouse").unwrap_or(name);
     let name = name.strip_suffix(" gaming headset").unwrap_or(name);
+    let name = name.strip_suffix(" nearlink").unwrap_or(name);
+    if atk_x1_se_alias(name) || name == "atk mouse" {
+        return "atk x1 se".into();
+    }
     match name {
         "vxe r1 / nordicmouse" | "vxe dragonfly r1" => "vxe r1".into(),
         "x2 superstrike" | "pro x 2 superstrike" | "pro x2 superstriike" => "pro x2 superstrike".into(),
         "ultimate 2 wireless" | "8bitdo ultimate 2 wireless for pc" => "8bitdo ultimate 2 wireless".into(),
         "g735 lightspeed" => "g735".into(),
+        "arctis nova 4" | "arctis nova 4x" => "arctis nova 4".into(),
         _ => name.to_owned(),
     }
 }
 
+/// Same physical peripheral across engines / path names (cable vs receiver, legacy vs native).
+pub fn same_physical_device(first: &DeviceStatus, second: &DeviceStatus) -> bool {
+    if first.key == second.key {
+        return true;
+    }
+    if first.kind != second.kind {
+        return false;
+    }
+    normalize(&first.name) == normalize(&second.name)
+}
+
+/// True when two readings are the same physical device (any keys / engines).
+#[allow(dead_code)]
 pub fn same_across_engines(first: &DeviceStatus, second: &DeviceStatus) -> bool {
-    first.key.starts_with("legacy:") != second.key.starts_with("legacy:")
-        && first.kind == second.kind && normalize(&first.name) == normalize(&second.name)
+    same_physical_device(first, second)
+}
+
+/// Stable tray key for known dual-path aliases (ATK Nearlink cable vs receiver, Nova 4 USB-C).
+pub fn canonical_device_key(key: &str, name: &str) -> String {
+    let n = normalize(name);
+    if atk_x1_se_alias(&n) || n == "atk x1 se" {
+        return "compx:atk10c9".into();
+    }
+    if n == "arctis nova 4" {
+        return "steelseries:12F2".into();
+    }
+    canonical_pref_key(key)
+}
+
+fn prefer(existing: &DeviceStatus, incoming: &DeviceStatus) -> bool {
+    let score = |d: &DeviceStatus| {
+        (if d.connected && !d.asleep { 4 } else { 0 })
+            + (if d.charging { 2 } else { 0 })
+            + (if d.via == "USB cable" || d.via == "USB HID" { 1 } else { 0 })
+    };
+    score(incoming) > score(existing)
+}
+
+/// Collapse alias identities (ATK mouse vs ATK X1 SE Nearlink, Nova 4 cable vs dongle, …).
+pub fn collapse_duplicates(readings: &mut Vec<DeviceStatus>) {
+    for reading in readings.iter_mut() {
+        reading.key = canonical_device_key(&reading.key, &reading.name);
+        if atk_x1_se_alias(&normalize(&reading.name)) {
+            reading.name = "ATK X1 SE".into();
+        }
+    }
+    let mut i = 0;
+    while i < readings.len() {
+        if let Some(j) = (0..i).find(|&j| same_physical_device(&readings[j], &readings[i])) {
+            if prefer(&readings[j], &readings[i]) {
+                let hw = readings[j].hw.or(readings[i].hw);
+                let key = readings[j].key.clone();
+                let name = readings[j].name.clone();
+                readings[j] = DeviceStatus { key, name, hw, ..readings[i].clone() };
+            } else if readings[j].hw.is_none() {
+                readings[j].hw = readings[i].hw;
+            }
+            readings.remove(i);
+        } else {
+            i += 1;
+        }
+    }
 }
 
 fn merge(native: &mut Vec<DeviceStatus>, legacy: Vec<DeviceStatus>) {
@@ -122,9 +205,18 @@ fn merge(native: &mut Vec<DeviceStatus>, legacy: Vec<DeviceStatus>) {
     }
 }
 
+/// Remap preference keys that used to identify one half of a dual-path device.
+pub fn canonical_pref_key(key: &str) -> String {
+    match key {
+        "steelseries:12F0" | "steelseries:12f0" => "steelseries:12F2".into(),
+        other => other.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn merges_vxe_aliases_and_keeps_the_live_rust_charging_state() {
         let mut native = vec![DeviceStatus{key:"compx:r1pro".into(),name:"VXE Dragonfly R1".into(),kind:DeviceKind::Mouse,percent:83,charging:true,..Default::default()}];
@@ -132,5 +224,55 @@ mod tests {
         merge(&mut native, legacy);
         assert_eq!(native.len(),1);
         assert!(native[0].charging);
+    }
+
+    #[test]
+    fn atk_mouse_and_nearlink_cable_collapse_to_one() {
+        let mut readings = vec![
+            DeviceStatus {
+                key: "compx:atk10c9".into(),
+                name: "ATK mouse".into(),
+                kind: DeviceKind::Mouse,
+                percent: 70,
+                via: "2.4 GHz receiver".into(),
+                connected: false,
+                ..Default::default()
+            },
+            DeviceStatus {
+                key: "legacy:mouse".into(),
+                name: "ATK X1 SE Nearlink".into(),
+                kind: DeviceKind::Mouse,
+                percent: 90,
+                charging: true,
+                via: "USB HID".into(),
+                connected: true,
+                ..Default::default()
+            },
+        ];
+        assert!(same_physical_device(&readings[0], &readings[1]));
+        collapse_duplicates(&mut readings);
+        assert_eq!(readings.len(), 1);
+        assert!(readings[0].charging && readings[0].connected);
+        assert_eq!(readings[0].percent, 90);
+        assert_eq!(normalize("ATK X1 SE Nearlink"), "atk x1 se");
+        assert_eq!(legacy_key("mouse", "ATK X1 SE Nearlink"), "compx:atk10c9");
+    }
+
+    #[test]
+    fn nova_4_name_aliases_match() {
+        let a = DeviceStatus { key: "steelseries:12F2".into(), name: "SteelSeries Arctis Nova 4".into(), kind: DeviceKind::Headset, ..Default::default() };
+        let b = DeviceStatus { key: "steelseries:12F0".into(), name: "SteelSeries Arctis Nova 4".into(), kind: DeviceKind::Headset, via: "USB cable".into(), charging: true, connected: true, ..Default::default() };
+        assert!(same_physical_device(&a, &b));
+        assert_eq!(canonical_pref_key("steelseries:12F0"), "steelseries:12F2");
+    }
+
+    #[test]
+    fn unrelated_mice_are_not_collapsed() {
+        let mut readings = vec![
+            DeviceStatus { key: "compx:atk10c9".into(), name: "ATK X1 SE".into(), kind: DeviceKind::Mouse, percent: 80, ..Default::default() },
+            DeviceStatus { key: "compx:r1pro".into(), name: "VXE Dragonfly R1".into(), kind: DeviceKind::Mouse, percent: 50, ..Default::default() },
+        ];
+        collapse_duplicates(&mut readings);
+        assert_eq!(readings.len(), 2);
     }
 }

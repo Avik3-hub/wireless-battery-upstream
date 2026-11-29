@@ -12,19 +12,35 @@ fn write_read(d: &HidDev, req: &[u8], timeout_ms: u32) -> Option<Vec<u8>> {
     d.read(timeout_ms).filter(|r| !r.is_empty())
 }
 
+/// Cable / alternate PIDs that are the same physical device as a receiver PID (one tray entry).
+fn identity_pid(pid: u16) -> u16 {
+    match pid {
+        0x12F0 => 0x12F2, // Arctis Nova 4 USB-C (charging) ↔ 2.4 GHz dongle
+        0x183A => 0x1838, // Aerox 3 Wireless cable
+        0x187A => 0x1878, // Aerox 3 CS2 Dragon Lore cable
+        0x1892 => 0x1890, // Aerox 3 Gen 2 cable
+        0x1854 => 0x1852, // Aerox 5 Wireless cable
+        0x185E => 0x185C, // Aerox 5 Destiny 2 cable
+        0x185A => 0x1858, // Aerox 9 Wireless cable
+        0x1842 => 0x1840, // Prime Wireless cable
+        0x1726 => 0x172B, // Rival 650 cable / receiver
+        _ => pid,
+    }
+}
+
 fn headset(pid: u16, name: &str) -> DeviceStatus {
     DeviceStatus {
-        key: format!("steelseries:{}", hex4(pid)),
+        key: format!("steelseries:{}", hex4(identity_pid(pid))),
         name: name.into(),
         kind: DeviceKind::Headset,
-        via: "2.4 GHz receiver".into(),
+        via: if identity_pid(pid) != pid { "USB cable".into() } else { "2.4 GHz receiver".into() },
         ..Default::default()
     }
 }
 
 fn mouse(pid: u16, name: &str, wired: bool) -> DeviceStatus {
     DeviceStatus {
-        key: format!("steelseries:{}", hex4(pid)),
+        key: format!("steelseries:{}", hex4(identity_pid(pid))),
         name: name.into(),
         kind: DeviceKind::Mouse,
         via: if wired { "USB cable".into() } else { "2.4 GHz receiver".into() },
@@ -137,10 +153,16 @@ fn decode_nova(pid: u16, r: &[u8]) -> DeviceStatus {
         s.connected = r[1] != 0x01;
         s.percent = map_to_100(r[2] as i32, 0, 4);
         s.charging = r[3] == 0x01;
-    } else if [0x2269, 0x226D, 0x2232, 0x2253, 0x12F0, 0x12F2, 0x12F6].contains(&pid) {
+    } else if [0x12F0, 0x12F2, 0x12F6].contains(&pid) {
+        // SteelSeries GG base_arctis_nova_4_tx: power@1, discrete battery 0..4@2, charging@3.
+        // Issue #17 showed 1%/3% because we used the Nova 3P layout (percent@3, charging@4).
+        s = headset(pid, "SteelSeries Arctis Nova 4");
+        s.connected = r[1] == 0x03;
+        s.percent = if r[2] <= 4 { map_to_100(r[2] as i32, 0, 4) } else { -1 };
+        s.charging = r[3] == 0x01;
+    } else if [0x2269, 0x226D, 0x2232, 0x2253].contains(&pid) {
         let nova5 = [0x2232, 0x2253].contains(&pid);
-        let nova4 = [0x12F0, 0x12F2, 0x12F6].contains(&pid);
-        s = headset(pid, if nova4 { "SteelSeries Arctis Nova 4" } else if nova5 { "SteelSeries Arctis Nova 5" } else { "SteelSeries Arctis Nova 3P Wireless" });
+        s = headset(pid, if nova5 { "SteelSeries Arctis Nova 5" } else { "SteelSeries Arctis Nova 3P Wireless" });
         s.connected = r[1] != 0x02;
         s.percent = clamp100(r[3] as i32);
         s.charging = r[4] == 0x01;
@@ -243,7 +265,7 @@ fn aerox(d: &HidDev, pid: u16) -> Option<DeviceStatus> {
         return None;
     }
     let mut s = mouse(pid, m.name, m.wired);
-    s.key = format!("steelseries:{}", hex4(m.receiver_pid));
+    s.key = format!("steelseries:{}", hex4(m.receiver_pid)); // same physical mouse on cable or receiver
     s.grace_sec = 1800;
     if m.percent {
         s.charging = r[1] != 0;
@@ -270,7 +292,7 @@ fn rival(d: &HidDev, pid: u16) -> Option<DeviceStatus> {
     };
     let mut s = mouse(pid, name, pid == 0x172B);
     if rival650 {
-        s.key = "steelseries:172B".into();
+        s.key = format!("steelseries:{}", hex4(identity_pid(pid)));
     }
     s.percent = clamp100(r[0] as i32);
     s.charging = r[2] != 0;
@@ -348,6 +370,20 @@ fn models() -> Vec<(Vec<u16>, AcceptFn, PollFn)> {
     ]
 }
 
+/// Prefer the cable / charging path when the same SteelSeries identity answers on two products.
+fn prefer_over(existing: &DeviceStatus, incoming: &DeviceStatus) -> bool {
+    if incoming.via == "USB cable" && existing.via != "USB cable" {
+        return true;
+    }
+    if incoming.charging && !existing.charging {
+        return true;
+    }
+    if incoming.connected && !existing.connected {
+        return true;
+    }
+    false
+}
+
 pub fn poll(ctx: &mut PollContext) {
     let models = models();
     for (vid, pid) in ctx.products(0x1038) {
@@ -355,12 +391,11 @@ pub fn poll(ctx: &mut PollContext) {
         for c in ctx.find(vid, pid, accept) {
             let Some(d) = HidDev::open(&c) else { continue };
             let Some(s) = poll_fn(&d, pid) else { continue };
-            // Aerox/Prime and Rival 650 can answer on both products; keep one entry, preferring the cable.
+            // Cable + dongle (Nova 4 12F0/12F2, Aerox, Rival 650, …) share one key; keep a single tray row.
             if let Some(dup) = ctx.out.iter_mut().find(|o| o.key == s.key) {
-                if s.via == "USB cable" {
-                    *dup = s;
-                    dup.vid = vid;
-                    dup.hw = Some((vid, pid));
+                if prefer_over(dup, &s) {
+                    let hw = Some((vid, pid));
+                    *dup = DeviceStatus { hw, vid, ..s };
                 }
                 ctx.claim(vid, pid);
             } else {
@@ -408,6 +443,25 @@ mod tests {
         // Nova 7 (2202) reports 0..4 steps.
         let s = decode_nova(0x2202, &[0xB0, 0x00, 0x03, 0x03, 0x00, 0x00, 0x00]);
         assert_eq!(s.percent, 75);
+    }
+
+    // Issue #17: GG ~25% while we showed 1%/3% by reading charging@3 as a percent.
+    #[test]
+    fn nova_4_discrete_battery_and_shared_identity() {
+        // power=connected(03), battery step 1 → 25%, charging off(03).
+        let s = decode_nova(0x12F2, &[0xB0, 0x03, 0x01, 0x03, 0x00, 0x00, 0x00]);
+        assert!(s.connected && !s.charging);
+        assert_eq!(s.percent, 25);
+        assert_eq!(s.key, "steelseries:12F2");
+        assert_eq!(s.via, "2.4 GHz receiver");
+        // Same headset on USB-C while charging: one identity, cable via, charging on.
+        let c = decode_nova(0x12F0, &[0xB0, 0x03, 0x01, 0x01, 0x00, 0x00, 0x00]);
+        assert_eq!(c.key, "steelseries:12F2");
+        assert_eq!(c.via, "USB cable");
+        assert!(c.charging && c.percent == 25);
+        let off = decode_nova(0x12F2, &[0xB0, 0x02, 0x04, 0x00, 0x00, 0x00, 0x00]);
+        assert!(!off.connected && off.percent == -1);
+        assert!(prefer_over(&s, &c)); // cable/charging path wins the merge
     }
 
     #[test]

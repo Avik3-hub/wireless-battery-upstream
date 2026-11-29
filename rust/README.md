@@ -1,6 +1,6 @@
 # Wireless Battery
 
-Wireless Battery draws battery levels next to the notification area or clock on each horizontal taskbar. Hover for device details. Right-click to show or hide devices, choose displays under Settings, manage Windows startup, check for updates, or copy a device report. Launch the executable again to open the menu when the strip is hidden. Hold the left button on a device, move it to another position, and release to save the order.
+Wireless Battery draws battery levels next to the notification area or clock on each horizontal taskbar. Hover for device details. Right-click to show or hide devices, choose displays under Settings, manage Windows startup, check for updates, or copy a device report. When the strip is hidden (Show on the taskbar off), a system tray icon remains so you can open the flyout or menu. Hold the left button on a device, move it to another position, and release to save the order.
 
 Charging readings and their lightning marks are green. A battery at 25% or below is red while discharging. Disconnected devices show their last reading in gray, including after a restart.
 

@@ -1,3 +1,7 @@
+# CI builds artifacts only. Publishing a GitHub release still requires the local
+# maintainer gate in docs/release-checklist.md: Windows Defender scan + VirusTotal
+# for Setup and Portable, then VT links/hashes in release notes AND README.
+# Do not add automated VirusTotal uploads here unless API secrets are intentionally configured.
 name: Build Windows installer
 
 on:
@@ -20,6 +24,8 @@ jobs:
       - name: Build Wireless Battery and its installer
         shell: powershell
         run: |
+          # Reminder: CI output is not release-ready until docs/release-checklist.md
+          # (Defender + VirusTotal + README/notes) is completed for the final files.
           .\build.ps1
           $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           & $compiler installer.iss
