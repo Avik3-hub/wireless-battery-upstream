@@ -15,6 +15,8 @@ pub struct Preferences {
     pub order: Vec<String>,
     /// Warn once per discharge when percent is at or below this value (default 15).
     pub low_battery: i32,
+    /// Start with Windows. Default on for new installs; persisted so Off stays Off.
+    pub startup: bool,
 }
 
 impl Preferences {
@@ -31,20 +33,36 @@ impl Preferences {
         let mut seen = BTreeSet::new();
         let order: Vec<String> = order.into_iter().map(|key| crate::compatible::canonical_pref_key(&key))
             .filter(|key| seen.insert(key.clone())).collect();
-        Self {
+        // Missing key → default On (and migrate older prefs that never stored this field).
+        let startup = json["startup"].as_bool().unwrap_or(true);
+        let preferences = Self {
             widget: json["widget"].as_bool().unwrap_or(true),
             displays: json["displays"].as_array().map(|items| strings(items)),
             hidden,
             order,
             low_battery: if LOW_BATTERY_CHOICES.contains(&low) { low } else { 15 },
+            startup,
+        };
+        if !demo {
+            let _ = apply_startup(preferences.startup);
+            // Persist the default so later loads keep a stable On/Off choice.
+            if json.get("startup").is_none() {
+                preferences.save();
+            }
         }
+        preferences
     }
 
     pub fn save(&self) {
         let _ = reg_set_string(SETTINGS, "Preferences", &json!({
             "widget": self.widget, "displays": self.displays, "hidden": self.hidden,
-            "order": self.order, "low_battery": self.low_battery
+            "order": self.order, "low_battery": self.low_battery, "startup": self.startup
         }).to_string());
+    }
+
+    pub fn toggle_startup(&mut self) -> bool {
+        self.startup = !self.startup;
+        apply_startup(self.startup)
     }
 
     pub fn shows_on(&self, display: &str) -> bool {
@@ -73,10 +91,17 @@ pub fn startup_enabled() -> bool {
     })
 }
 
-pub fn toggle_startup() -> bool {
-    if startup_enabled() { return reg_delete_value(RUN, PRODUCT); }
+fn apply_startup(want: bool) -> bool {
+    if want == startup_enabled() { return true }
+    if !want { return reg_delete_value(RUN, PRODUCT) }
     let Ok(exe) = std::env::current_exe() else { return false };
     reg_set_string(RUN, PRODUCT, &format!("\"{}\"", exe.display()))
+}
+
+pub fn toggle_startup() -> bool {
+    // Legacy helper for call sites that only flip the Run key; prefer Preferences::toggle_startup.
+    if startup_enabled() { return reg_delete_value(RUN, PRODUCT); }
+    apply_startup(true)
 }
 
 #[cfg(test)]

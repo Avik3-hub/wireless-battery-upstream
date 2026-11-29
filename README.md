@@ -1,4 +1,4 @@
-# Wireless Battery 2.0.1
+# Wireless Battery 2.0.2
 
 Battery levels of your wireless headset, mouse, keyboard and controller, right on the Windows 10/11 taskbar.
 
@@ -16,17 +16,17 @@ Battery levels of your wireless headset, mouse, keyboard and controller, right o
 
 **Download:** https://github.com/cngksy/wireless-battery/releases/latest — `WirelessBattery-Setup.exe` (recommended) or `WirelessBattery-portable.zip`. No GitHub account needed.
 
-- **Wireless Battery - Setup:** [VirusTotal report](https://www.virustotal.com/gui/file/e3a2ecd762cad189e4e798679e93769b9a9f10d2cb1b5b65d3c26e5b02fcef70)
-- **Wireless Battery - Portable:** [VirusTotal report](https://www.virustotal.com/gui/file/0e789caec784851b83b16b6e95bcd4acf0195b41036f7881699cb1c3346483e4)
+- **Wireless Battery - Setup:** [VirusTotal report](https://www.virustotal.com/gui/file/b59736417dd4babe452fc4002944ea2c14971d5b49d751274f08fe79a190fd28)
+- **Wireless Battery - Portable:** [VirusTotal report](https://www.virustotal.com/gui/file/e2f9a60f90e4dccb37451ca295bbfd72877d1e07c9813afedc4b1b86ab538064)
 
-## What's new in 2.0.1
+## What's new in 2.0.2
 
-- Merge cable + receiver dual-path duplicates into one tray entry (ATK X1 SE Nearlink / USB-C and the same CompX pattern).
-- Fix SteelSeries Arctis Nova 4 battery (discrete 0–4; matches GG) and keep one Nova 4 entry across dongle and USB-C charging.
-- Add MageGee Light87 support (`056D:C077` / `28E9:307E`).
-- Flyout hover highlights; **Settings >** custom dark cascade to the left on hover (flyout stays open); right-click menu dismiss on outside click.
+- Dark flyout polish: larger centered UI, clear battery %, estimated remaining hours, Day/Week/Month sparklines.
+- Settings and monitor menus as side cascades; Display labels match Windows Identify; menus stay on-monitor.
+- Tray NotifyIcon stays when **Show on taskbar** is off; **Start with Windows** defaults to On for new installs.
+- Continues the 2.0.x story: dual-path ATK merge, Nova 4 + MageGee, language follows Windows.
 
-[Read the full release notes](https://github.com/cngksy/wireless-battery/releases/tag/v2.0.1)
+[Read the full release notes](https://github.com/cngksy/wireless-battery/releases/tag/v2.0.2)
 
 The installer upgrades the existing Wireless Battery installation for your user account; it does not install a second application. It needs no administrator rights and adds a Start menu shortcut and an uninstaller. For portable use, extract the ZIP and run `WirelessBattery.exe`.
 Before installing or updating, any running copy of Wireless Battery is closed automatically and safely; there is no need to choose Exit from the tray menu first.

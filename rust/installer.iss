@@ -34,6 +34,10 @@ Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{group}\Wireless Battery"; Filename: "{app}\WirelessBattery.exe"
 
+[Registry]
+; Default Start with Windows = On for new installs; do not overwrite if the user already removed it.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Wireless Battery"; ValueData: """{app}\WirelessBattery.exe"""; Flags: uninsdeletevalue createvalueifdoesntexist
+
 [Run]
 Filename: "{app}\WirelessBattery.exe"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\WirelessBattery.exe"; Parameters: "--updated"; Flags: nowait skipifnotsilent; Check: RestartAfterUpdate

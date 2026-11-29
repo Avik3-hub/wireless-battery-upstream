@@ -4,6 +4,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows::core::BOOL;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
@@ -688,19 +689,14 @@ fn flyout_settings_state() -> flyout::SettingsState {
         if let Some(selected) = &state.preferences.displays {
             names.extend(selected.iter().cloned());
         }
-        let monitors = names.into_iter().map(|id| {
+        let monitors = ordered_displays(names).into_iter().map(|(id, label)| {
             let selected = state.preferences.displays.as_ref().is_some_and(|set| set.contains(&id));
             let connected = current.contains(&id);
-            flyout::MonitorChoice {
-                label: display_label(&id),
-                id,
-                selected,
-                connected,
-            }
+            flyout::MonitorChoice { label, id, selected, connected }
         }).collect();
         flyout::SettingsState {
             widget: state.preferences.widget,
-            startup: preferences::startup_enabled(),
+            startup: state.preferences.startup,
             all_monitors: state.preferences.displays.is_none(),
             monitors,
         }
@@ -758,7 +754,14 @@ fn handle_flyout_action(window: HWND, code: usize, extra: isize) {
             refresh_flyout();
         }
         4 => {
-            if preferences::toggle_startup() {
+            let ok = STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                let state = state.as_mut().unwrap();
+                let ok = state.preferences.toggle_startup();
+                if ok && !state.demo { state.preferences.save(); }
+                ok
+            });
+            if ok {
                 refresh_flyout();
             } else {
                 info(&tr("Could not change Windows startup."));
@@ -886,8 +889,55 @@ fn monitor_name(window: HWND) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-fn display_label(name: &str) -> String {
-    wireless_battery::i18n::trf("Display {number}", &[("number", name.strip_prefix(r"\\.\DISPLAY").unwrap_or(name))])
+fn monitor_layout(name: &str) -> Option<(RECT, bool)> {
+    struct Ctx<'a> {
+        needle: &'a str,
+        found: Option<(RECT, bool)>,
+    }
+    unsafe extern "system" fn each(monitor: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
+        let ctx = unsafe { &mut *(data.0 as *mut Ctx<'_>) };
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if !unsafe { GetMonitorInfoW(monitor, &mut info.monitorInfo) }.as_bool() {
+            return BOOL(1);
+        }
+        let device = wireless_battery::util::from_wide(&info.szDevice);
+        if device.eq_ignore_ascii_case(ctx.needle) {
+            let primary = info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0;
+            ctx.found = Some((info.monitorInfo.rcMonitor, primary));
+            return BOOL(0);
+        }
+        BOOL(1)
+    }
+    let mut ctx = Ctx { needle: name, found: None };
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut ctx as *mut _ as isize));
+    }
+    ctx.found
+}
+
+/// Order like Windows Display Settings Identify: primary = Display 1, then left→right / top→bottom.
+/// GDI names (`\\.\DISPLAY1`) often disagree with that numbering (e.g. primary can be DISPLAY2).
+fn ordered_displays(names: impl IntoIterator<Item = String>) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, RECT, bool)> = names
+        .into_iter()
+        .map(|id| {
+            let (rect, primary) = monitor_layout(&id).unwrap_or((RECT::default(), false));
+            (id, rect, primary)
+        })
+        .collect();
+    rows.sort_by(|a, b| match (a.2, b.2) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => (a.1.left, a.1.top, &a.0).cmp(&(b.1.left, b.1.top, &b.0)),
+    });
+    rows.into_iter()
+        .enumerate()
+        .map(|(index, (id, _, _))| {
+            let label = wireless_battery::i18n::trf("Display {number}", &[("number", &(index + 1).to_string())]);
+            (id, label)
+        })
+        .collect()
 }
 
 fn info(text: &str) {
@@ -991,8 +1041,7 @@ unsafe fn build_settings_menu(displays: &mut Vec<String>) -> Option<HMENU> {
             if let Ok(screens) = CreatePopupMenu() {
                 let mut names = current.clone();
                 if let Some(selected) = &state.preferences.displays { names.extend(selected.iter().cloned()); }
-                for name in names {
-                    let mut label = display_label(&name);
+                for (name, mut label) in ordered_displays(names) {
                     if !current.contains(&name) { label.push_str(&format!(" ({})", tr("disconnected"))); }
                     let selected = state.preferences.displays.as_ref().is_some_and(|selected| selected.contains(&name));
                     let _ = AppendMenuW(screens, checked(selected), displays.len() + 100, PCWSTR(wide(&label).as_ptr()));
@@ -1003,7 +1052,7 @@ unsafe fn build_settings_menu(displays: &mut Vec<String>) -> Option<HMENU> {
                 let _ = AppendMenuW(settings, MF_POPUP, screens.0 as usize, PCWSTR(wide(&tr("Show widget on")).as_ptr()));
             }
             let _ = AppendMenuW(settings, checked(state.preferences.widget), 3, PCWSTR(wide(&tr("Show on the taskbar")).as_ptr()));
-            let _ = AppendMenuW(settings, checked(preferences::startup_enabled()), 4, PCWSTR(wide(&tr("Start with Windows")).as_ptr()));
+            let _ = AppendMenuW(settings, checked(state.preferences.startup), 4, PCWSTR(wide(&tr("Start with Windows")).as_ptr()));
         });
         Some(settings)
     }
@@ -1061,8 +1110,14 @@ fn apply_menu_command(command: i32, displays: &[String], device_keys: &[String],
         1 => STATE.with(|state| state.borrow_mut().as_mut().unwrap().poll()),
         2 => unsafe { let _ = DestroyWindow(CONTROLLER.get()); },
         4 => {
-            let demo = STATE.with(|state| state.borrow().as_ref().unwrap().demo);
-            if !demo && !preferences::toggle_startup() { info(&tr("Could not change Windows startup.")); }
+            let ok = STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                let state = state.as_mut().unwrap();
+                let ok = state.preferences.toggle_startup();
+                if ok && !state.demo { state.preferences.save(); }
+                ok
+            });
+            if !ok { info(&tr("Could not change Windows startup.")); }
         }
         6 => STATE.with(|state| {
             let mut state = state.borrow_mut();

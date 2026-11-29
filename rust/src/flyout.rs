@@ -22,6 +22,7 @@ use crate::{chart, estimate, history, setup, strip};
 
 const CLASS: PCWSTR = w!("WirelessBatteryFlyout");
 const SETTINGS_CLASS: PCWSTR = w!("WirelessBatteryFlyoutSettings");
+const MONITORS_CLASS: PCWSTR = w!("WirelessBatteryFlyoutMonitors");
 const ROW: i32 = 52;
 const ACTION: i32 = 34;
 const PAD: i32 = 12;
@@ -30,6 +31,7 @@ const SETTINGS_WIDTH: i32 = 260;
 const OUTSIDE_TIMER: usize = 1;
 const SETTINGS_HOVER_TIMER: usize = 2;
 const SETTINGS_CLOSE_TIMER: usize = 3;
+const MONITORS_HOVER_TIMER: usize = 4;
 const SETTINGS_HOVER_MS: u32 = 160;
 const SETTINGS_CLOSE_MS: u32 = 220;
 const HOVER_BG: u32 = 0x00_32_32_32;
@@ -163,7 +165,10 @@ fn close_settings_panel() {
     close_monitors_panel();
     let hwnd = SETTINGS_HWND.get();
     if !hwnd.is_invalid() {
-        unsafe { let _ = DestroyWindow(hwnd); }
+        unsafe {
+            let _ = KillTimer(Some(hwnd), MONITORS_HOVER_TIMER);
+            let _ = DestroyWindow(hwnd);
+        }
         SETTINGS_HWND.set(HWND(std::ptr::null_mut()));
     }
     SETTINGS_HOVER.set(usize::MAX);
@@ -248,6 +253,17 @@ fn open(
             ..Default::default()
         };
         let _ = RegisterClassExW(&settings_class);
+        let monitors_class = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(monitors_proc),
+            hInstance: instance.map(|h| h.into()).unwrap_or_default(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hbrBackground: bg,
+            lpszClassName: MONITORS_CLASS,
+            ..Default::default()
+        };
+        let _ = RegisterClassExW(&monitors_class);
         let dpi = GetDpiForWindow(owner).max(96) as i32;
         DPI.set(dpi);
         ACTION_TX.set(Some(actions));
@@ -258,12 +274,7 @@ fn open(
         let _ = AdjustWindowRectEx(&mut outer, WS_POPUP | WS_BORDER, false, WS_EX_TOOLWINDOW | WS_EX_TOPMOST);
         let width = outer.right - outer.left;
         let height = outer.bottom - outer.top;
-        let mut area = RECT::default();
-        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some((&mut area as *mut RECT).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
-        let mut x = anchor.x - width + s(40);
-        let mut y = anchor.y - height - s(8);
-        x = x.clamp(area.left + 8, area.right - width - 8);
-        y = y.clamp(area.top + 8, area.bottom - height - 8);
+        let (x, y) = place_on_monitor(anchor, width, height);
         let Ok(window) = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             CLASS, None, WS_POPUP | WS_BORDER,
@@ -285,9 +296,78 @@ fn content_height(device_count: usize) -> i32 {
     s(PAD) + devices * s(ROW) + s(PAD / 2) + 5 * s(ACTION) + s(PAD)
 }
 
-fn settings_panel_height(expanded: bool, monitor_count: usize) -> i32 {
-    // Show widget on, Show on taskbar, Start with Windows (+ optional monitors list)
-    let rows = if expanded { 3 + 1 + monitor_count.max(0) } else { 3 };
+/// Work area of the monitor that contains `point` (not primary-only SPI_GETWORKAREA).
+fn work_area_at(point: POINT) -> RECT {
+    unsafe {
+        let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return info.rcWork;
+        }
+        let mut area = RECT::default();
+        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some((&mut area as *mut RECT).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+        area
+    }
+}
+
+/// Place a popup entirely inside the anchor monitor, growing toward that screen's center.
+fn place_on_monitor(anchor: POINT, width: i32, height: i32) -> (i32, i32) {
+    let area = work_area_at(anchor);
+    let margin = 8;
+    let max_x = (area.right - margin - width).max(area.left + margin);
+    let max_y = (area.bottom - margin - height).max(area.top + margin);
+    let mid_x = (area.left + area.right) / 2;
+    // Prefer opening toward the monitor center (inward), never spilling onto another screen.
+    let mut x = if anchor.x >= mid_x {
+        anchor.x - width + s(40)
+    } else {
+        anchor.x - s(40)
+    };
+    let mut y = anchor.y - height - s(8);
+    x = x.clamp(area.left + margin, max_x);
+    y = y.clamp(area.top + margin, max_y);
+    (x, y)
+}
+
+/// Place a cascade beside `parent` (prefer left). Keep fully inside that monitor — never grow downward off-screen.
+fn place_beside(parent: RECT, width: i32, height: i32, align_y: i32) -> (i32, i32) {
+    let area = work_area_at(POINT {
+        x: (parent.left + parent.right) / 2,
+        y: (parent.top + parent.bottom) / 2,
+    });
+    let margin = 8;
+    let max_x = (area.right - margin - width).max(area.left + margin);
+    let max_y = (area.bottom - margin - height).max(area.top + margin);
+    let mut x = parent.left - width + 1;
+    if x < area.left + margin {
+        x = parent.right - 1;
+    }
+    if x + width > area.right - margin {
+        x = (area.right - margin - width).max(area.left + margin);
+    }
+    x = x.clamp(area.left + margin, max_x);
+    // Prefer aligning with the trigger row; if that spills past the taskbar, shift the whole panel up.
+    let mut y = align_y;
+    if y + height > area.bottom - margin {
+        y = area.bottom - margin - height;
+    }
+    if parent.bottom >= area.bottom - margin - s(24) {
+        y = parent.bottom - height;
+    }
+    y = y.clamp(area.top + margin, max_y);
+    (x, y)
+}
+
+fn settings_panel_height() -> i32 {
+    // Show widget on, Show on taskbar, Start with Windows — monitors open in a side panel.
+    s(PAD / 2) + 3 * s(ACTION) + s(PAD / 2)
+}
+
+fn monitors_panel_height(monitor_count: usize) -> i32 {
+    let rows = 1 + monitor_count.max(0);
     s(PAD / 2) + rows as i32 * s(ACTION) + s(PAD / 2)
 }
 
@@ -693,21 +773,21 @@ fn open_settings_panel() {
     if settings_is_open() { return }
     let parent = WINDOW.get();
     if parent.is_invalid() { return }
-    let Some(view) = VIEW.with(|v| v.borrow().clone()) else { return };
+    let Some(_view) = VIEW.with(|v| v.borrow().clone()) else { return };
     unsafe {
+        // Cascades must receive their own mouse input — never keep capture on the flyout.
         if GetCapture() == parent { let _ = ReleaseCapture(); }
         let mut parent_rect = RECT::default();
         if GetWindowRect(parent, &mut parent_rect).is_err() { return }
         let mut anchor = POINT { x: 0, y: SETTINGS_ROW_TOP.get() };
         let _ = ClientToScreen(parent, &mut anchor);
         let client_w = s(SETTINGS_WIDTH);
-        let client_h = settings_panel_height(false, view.settings.monitors.len());
+        let client_h = settings_panel_height();
         let mut outer = RECT { left: 0, top: 0, right: client_w, bottom: client_h };
         let _ = AdjustWindowRectEx(&mut outer, WS_POPUP | WS_BORDER, false, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE);
         let width = outer.right - outer.left;
         let height = outer.bottom - outer.top;
-        let x = parent_rect.left - width + 1;
-        let y = anchor.y;
+        let (x, y) = place_beside(parent_rect, width, height, anchor.y);
         let instance = GetModuleHandleW(None).ok();
         let Ok(window) = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
@@ -723,25 +803,49 @@ fn open_settings_panel() {
     }
 }
 
-fn resize_settings_panel(expanded: bool) {
-    let hwnd = SETTINGS_HWND.get();
-    if hwnd.is_invalid() { return }
+fn open_monitors_panel() {
+    if monitors_is_open() { return }
+    let settings = SETTINGS_HWND.get();
+    if settings.is_invalid() { return }
     let Some(view) = VIEW.with(|v| v.borrow().clone()) else { return };
     unsafe {
-        let mut rect = RECT::default();
-        if GetWindowRect(hwnd, &mut rect).is_err() { return }
+        if GetCapture() == WINDOW.get() { let _ = ReleaseCapture(); }
+        let mut parent_rect = RECT::default();
+        if GetWindowRect(settings, &mut parent_rect).is_err() { return }
+        // Align with the "Show widget on" row (first row).
+        let align_y = parent_rect.top + s(PAD / 2);
         let client_w = s(SETTINGS_WIDTH);
-        let client_h = settings_panel_height(expanded, view.settings.monitors.len());
+        let client_h = monitors_panel_height(view.settings.monitors.len());
         let mut outer = RECT { left: 0, top: 0, right: client_w, bottom: client_h };
         let _ = AdjustWindowRectEx(&mut outer, WS_POPUP | WS_BORDER, false, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE);
         let width = outer.right - outer.left;
         let height = outer.bottom - outer.top;
-        // Keep right edge glued to flyout left; grow downward.
-        let x = rect.right - width;
-        let y = rect.top;
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        SETTINGS_EXPANDED.set(expanded);
-        let _ = InvalidateRect(Some(hwnd), None, false);
+        let (x, y) = place_beside(parent_rect, width, height, align_y);
+        let instance = GetModuleHandleW(None).ok();
+        let Ok(window) = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+            MONITORS_CLASS, None, WS_POPUP | WS_BORDER,
+            x, y, width, height,
+            Some(settings), None, instance.map(|h| h.into()), None,
+        ) else { return };
+        MONITORS_HWND.set(window);
+        SETTINGS_EXPANDED.set(true);
+        let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+        let _ = SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        let _ = InvalidateRect(Some(window), None, false);
+        let _ = InvalidateRect(Some(settings), None, false);
+    }
+}
+
+fn toggle_monitors_panel() {
+    if monitors_is_open() {
+        close_monitors_panel();
+        let settings = SETTINGS_HWND.get();
+        if !settings.is_invalid() {
+            unsafe { let _ = InvalidateRect(Some(settings), None, false); }
+        }
+    } else {
+        open_monitors_panel();
     }
 }
 
@@ -782,29 +886,17 @@ fn paint_settings(window: HWND) {
         let mut hits = Vec::new();
         let mut y = s(PAD / 2);
         let hover = SETTINGS_HOVER.get();
-        let rows: Vec<(SettingsItem, String, bool, bool)> = {
-            let mut rows = vec![
-                (SettingsItem::ShowWidgetOn, tr("Show widget on"), false, true),
-                (SettingsItem::ToggleWidget, tr("Show on the taskbar"), settings.widget, false),
-                (SettingsItem::ToggleStartup, tr("Start with Windows"), settings.startup, false),
-            ];
-            if expanded {
-                rows.push((SettingsItem::AllMonitors, tr("All monitors"), settings.all_monitors, false));
-                for (index, monitor) in settings.monitors.iter().enumerate() {
-                    let mut label = monitor.label.clone();
-                    if !monitor.connected {
-                        label.push_str(&format!(" ({})", tr("disconnected")));
-                    }
-                    rows.push((SettingsItem::Monitor(index as u16), label, monitor.selected, false));
-                }
-            }
-            rows
-        };
+        let _ = expanded;
+        let rows = [
+            (SettingsItem::ShowWidgetOn, tr("Show widget on"), false, true),
+            (SettingsItem::ToggleWidget, tr("Show on the taskbar"), settings.widget, false),
+            (SettingsItem::ToggleStartup, tr("Start with Windows"), settings.startup, false),
+        ];
         for (index, (item, label, checked, expandable)) in rows.into_iter().enumerate() {
             if hover == index {
                 fill_hover(memory, y, s(ACTION), client.right);
             }
-            draw_settings_row(memory, body, y, &label, checked, expandable, client.right);
+            draw_settings_row(memory, body, y, &label, checked, expandable, client.right, monitors_is_open());
             hits.push(SettingsHit { top: y, bottom: y + s(ACTION), item, expandable });
             y += s(ACTION);
         }
@@ -818,7 +910,7 @@ fn paint_settings(window: HWND) {
     }
 }
 
-fn draw_settings_row(hdc: HDC, font: HFONT, y: i32, label: &str, checked: bool, expandable: bool, width: i32) {
+fn draw_settings_row(hdc: HDC, font: HFONT, y: i32, label: &str, checked: bool, expandable: bool, width: i32, open_side: bool) {
     unsafe {
         let _ = SelectObject(hdc, font.into());
         SetTextColor(hdc, COLORREF(0x00_e0_e0_e0));
@@ -827,7 +919,7 @@ fn draw_settings_row(hdc: HDC, font: HFONT, y: i32, label: &str, checked: bool, 
         let text = wide(&format!("{mark}{label}"));
         let _ = TextOutW(hdc, s(PAD), text_y, &text);
         if expandable {
-            let arrow = wide(if SETTINGS_EXPANDED.get() { "˄" } else { ">" });
+            let arrow = wide(if open_side { "<" } else { ">" });
             let _ = TextOutW(hdc, width - s(PAD) - s(12), text_y, &arrow);
         }
     }
@@ -842,10 +934,7 @@ fn settings_hit_at(y: i32) -> Option<SettingsHit> {
 
 fn apply_settings_item(item: SettingsItem) {
     match item {
-        SettingsItem::ShowWidgetOn => {
-            let next = !SETTINGS_EXPANDED.get();
-            resize_settings_panel(next);
-        }
+        SettingsItem::ShowWidgetOn => toggle_monitors_panel(),
         SettingsItem::ToggleWidget => emit(Action::ToggleWidget),
         SettingsItem::ToggleStartup => emit(Action::ToggleStartup),
         SettingsItem::AllMonitors => emit(Action::SetAllMonitors),
@@ -855,10 +944,30 @@ fn apply_settings_item(item: SettingsItem) {
 fn update_settings_hover(window: HWND, y: i32) {
     let hits = SETTINGS_HITS.take();
     let next = hits.iter().position(|hit| y >= hit.top && y < hit.bottom).unwrap_or(usize::MAX);
+    let on_show_widget = hits.get(next).is_some_and(|hit| matches!(hit.item, SettingsItem::ShowWidgetOn));
     SETTINGS_HITS.set(hits);
-    if SETTINGS_HOVER.get() == next { return }
-    SETTINGS_HOVER.set(next);
-    unsafe { let _ = InvalidateRect(Some(window), None, false); }
+    if SETTINGS_HOVER.get() != next {
+        SETTINGS_HOVER.set(next);
+        unsafe { let _ = InvalidateRect(Some(window), None, false); }
+    }
+    unsafe {
+        if on_show_widget {
+            let parent = WINDOW.get();
+            if !parent.is_invalid() { let _ = KillTimer(Some(parent), SETTINGS_CLOSE_TIMER); }
+            if !monitors_is_open() {
+                let _ = SetTimer(Some(window), MONITORS_HOVER_TIMER, SETTINGS_HOVER_MS, None);
+            }
+        } else {
+            let _ = KillTimer(Some(window), MONITORS_HOVER_TIMER);
+            // Leaving "Show widget on" toward other rows closes the side panel,
+            // unless the cursor is already on the monitors cascade.
+            let mut cursor = POINT::default();
+            if GetCursorPos(&mut cursor).is_ok() && !point_in_hwnd(MONITORS_HWND.get(), cursor) {
+                close_monitors_panel();
+                let _ = InvalidateRect(Some(window), None, false);
+            }
+        }
+    }
 }
 
 unsafe extern "system" fn settings_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -885,7 +994,15 @@ unsafe extern "system" fn settings_proc(window: HWND, message: u32, wparam: WPAR
                 update_settings_hover(window, point.y);
                 LRESULT(0)
             }
+            WM_TIMER if wparam.0 == MONITORS_HOVER_TIMER => {
+                let _ = KillTimer(Some(window), MONITORS_HOVER_TIMER);
+                if SETTINGS_HOVER.get() == 0 {
+                    open_monitors_panel();
+                }
+                LRESULT(0)
+            }
             WM_MOUSELEAVE => {
+                let _ = KillTimer(Some(window), MONITORS_HOVER_TIMER);
                 SETTINGS_HOVER.set(usize::MAX);
                 let _ = InvalidateRect(Some(window), None, false);
                 let parent = WINDOW.get();
@@ -902,11 +1019,150 @@ unsafe extern "system" fn settings_proc(window: HWND, message: u32, wparam: WPAR
                 LRESULT(0)
             }
             WM_DESTROY => {
+                let _ = KillTimer(Some(window), MONITORS_HOVER_TIMER);
                 if SETTINGS_HWND.get() == window {
                     SETTINGS_HWND.set(HWND(std::ptr::null_mut()));
                 }
+                close_monitors_panel();
                 SETTINGS_HOVER.set(usize::MAX);
                 SETTINGS_HITS.set(Vec::new());
+                LRESULT(0)
+            }
+            WM_ERASEBKGND => LRESULT(1),
+            _ => DefWindowProcW(window, message, wparam, lparam),
+        }
+    }
+}
+
+fn paint_monitors(window: HWND) {
+    let Some(view) = VIEW.with(|v| v.borrow().clone()) else { return };
+    let settings = &view.settings;
+    unsafe {
+        let mut client = RECT::default();
+        if GetClientRect(window, &mut client).is_err() { return }
+        let hdc = GetDC(Some(window));
+        let memory = CreateCompatibleDC(Some(hdc));
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: client.right,
+                biHeight: -client.bottom,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let Ok(bitmap) = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            let _ = ReleaseDC(Some(window), hdc);
+            return;
+        };
+        let previous = SelectObject(memory, bitmap.into());
+        let bg = CreateSolidBrush(COLORREF(BG));
+        let _ = FillRect(memory, &client, bg);
+        let _ = DeleteObject(bg.into());
+        let body = CreateFontW(-s(11), 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Segoe UI"));
+        SetBkMode(memory, TRANSPARENT);
+
+        let mut hits = Vec::new();
+        let mut y = s(PAD / 2);
+        let hover = MONITOR_HOVER.get();
+        let mut rows = vec![(SettingsItem::AllMonitors, tr("All monitors"), settings.all_monitors)];
+        for (index, monitor) in settings.monitors.iter().enumerate() {
+            let mut label = monitor.label.clone();
+            if !monitor.connected {
+                label.push_str(&format!(" ({})", tr("disconnected")));
+            }
+            rows.push((SettingsItem::Monitor(index as u16), label, monitor.selected));
+        }
+        for (index, (item, label, checked)) in rows.into_iter().enumerate() {
+            if hover == index {
+                fill_hover(memory, y, s(ACTION), client.right);
+            }
+            draw_settings_row(memory, body, y, &label, checked, false, client.right, false);
+            hits.push(SettingsHit { top: y, bottom: y + s(ACTION), item, expandable: false });
+            y += s(ACTION);
+        }
+        MONITOR_HITS.set(hits);
+        let _ = BitBlt(hdc, 0, 0, client.right, client.bottom, Some(memory), 0, 0, SRCCOPY);
+        let _ = SelectObject(memory, previous);
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteObject(body.into());
+        let _ = DeleteDC(memory);
+        let _ = ReleaseDC(Some(window), hdc);
+    }
+}
+
+fn monitors_hit_at(y: i32) -> Option<SettingsHit> {
+    let hits = MONITOR_HITS.take();
+    let hit = hits.iter().find(|hit| y >= hit.top && y < hit.bottom).cloned();
+    MONITOR_HITS.set(hits);
+    hit
+}
+
+fn update_monitors_hover(window: HWND, y: i32) {
+    let hits = MONITOR_HITS.take();
+    let next = hits.iter().position(|hit| y >= hit.top && y < hit.bottom).unwrap_or(usize::MAX);
+    MONITOR_HITS.set(hits);
+    if MONITOR_HOVER.get() == next { return }
+    MONITOR_HOVER.set(next);
+    unsafe { let _ = InvalidateRect(Some(window), None, false); }
+}
+
+unsafe extern "system" fn monitors_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe {
+        match message {
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let _ = BeginPaint(window, &mut ps);
+                paint_monitors(window);
+                let _ = EndPaint(window, &ps);
+                LRESULT(0)
+            }
+            WM_MOUSEMOVE => {
+                let point = client_point(lparam);
+                let mut track = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: window,
+                    dwHoverTime: 0,
+                };
+                let _ = TrackMouseEvent(&mut track);
+                let parent = WINDOW.get();
+                if !parent.is_invalid() { let _ = KillTimer(Some(parent), SETTINGS_CLOSE_TIMER); }
+                update_monitors_hover(window, point.y);
+                LRESULT(0)
+            }
+            WM_MOUSELEAVE => {
+                MONITOR_HOVER.set(usize::MAX);
+                let _ = InvalidateRect(Some(window), None, false);
+                let parent = WINDOW.get();
+                if !parent.is_invalid() {
+                    let _ = SetTimer(Some(parent), SETTINGS_CLOSE_TIMER, SETTINGS_CLOSE_MS, None);
+                }
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                let point = client_point(lparam);
+                if let Some(hit) = monitors_hit_at(point.y) {
+                    apply_settings_item(hit.item);
+                }
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                if MONITORS_HWND.get() == window {
+                    MONITORS_HWND.set(HWND(std::ptr::null_mut()));
+                }
+                MONITOR_HOVER.set(usize::MAX);
+                MONITOR_HITS.set(Vec::new());
+                SETTINGS_EXPANDED.set(false);
+                let settings = SETTINGS_HWND.get();
+                if !settings.is_invalid() {
+                    let _ = InvalidateRect(Some(settings), None, false);
+                }
                 LRESULT(0)
             }
             WM_ERASEBKGND => LRESULT(1),
@@ -942,11 +1198,16 @@ unsafe extern "system" fn flyout_proc(window: HWND, message: u32, wparam: WPARAM
                 let _ = KillTimer(Some(window), SETTINGS_CLOSE_TIMER);
                 let mut cursor = POINT::default();
                 let _ = GetCursorPos(&mut cursor);
-                if !point_inside_ui(cursor) || (!is_settings_row({
+                let on_settings_row = is_settings_row({
                     let mut client = cursor;
                     let _ = ScreenToClient(window, &mut client);
                     client.y
-                }) && !point_in_hwnd(SETTINGS_HWND.get(), cursor)) {
+                });
+                if !point_inside_ui(cursor)
+                    || (!on_settings_row
+                        && !point_in_hwnd(SETTINGS_HWND.get(), cursor)
+                        && !point_in_hwnd(MONITORS_HWND.get(), cursor))
+                {
                     close_settings_panel();
                 }
                 LRESULT(0)
@@ -999,7 +1260,7 @@ unsafe extern "system" fn flyout_proc(window: HWND, message: u32, wparam: WPARAM
                     } else if row.action.is_none() && is_settings_row(point.y) {
                         SETTINGS_ARMED.set(true);
                         open_settings_panel();
-                        let _ = SetCapture(window);
+                        // Do not SetCapture — settings cascade needs mouse hover/clicks.
                         LRESULT(0)
                     } else if let Some(action) = row.action {
                         let keep_open = matches!(
@@ -1009,7 +1270,9 @@ unsafe extern "system" fn flyout_proc(window: HWND, message: u32, wparam: WPARAM
                         );
                         emit(action);
                         if keep_open {
-                            let _ = SetCapture(window);
+                            if !settings_is_open() && !monitors_is_open() {
+                                let _ = SetCapture(window);
+                            }
                         } else {
                             close();
                         }
@@ -1128,9 +1391,10 @@ pub fn refresh_if_open(readings: &[DeviceStatus], low_battery: i32, settings: Se
         );
         let _ = InvalidateRect(Some(hwnd), None, false);
         if settings_is_open() {
-            let expanded = SETTINGS_EXPANDED.get();
-            resize_settings_panel(expanded);
             let _ = InvalidateRect(Some(SETTINGS_HWND.get()), None, false);
+        }
+        if monitors_is_open() {
+            let _ = InvalidateRect(Some(MONITORS_HWND.get()), None, false);
         }
     }
 }
