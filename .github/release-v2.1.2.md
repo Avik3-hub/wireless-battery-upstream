@@ -19,9 +19,9 @@ Light mode, strip contrast that follows the taskbar, device fixes, and brand pol
 
 - Microsoft Defender: custom file scan (ScanType 3) after SignatureUpdate — **no threats found** in the final `WirelessBattery-Setup.exe` or portable `WirelessBattery.exe`.
 - **SHA-256 (from `SHA256.txt`):**
-  - Setup `WirelessBattery-Setup.exe`: `PENDING_BUILD`
-  - Portable `WirelessBattery.exe`: `PENDING_BUILD`
-- **VirusTotal:** pending maintainer upload for the exact hashes above. Links will be added to the README and these notes after upload — do not treat placeholder URLs as real reports.
+  - Setup `WirelessBattery-Setup.exe`: `8f2d3299fa5b532971bdbc73946bd216c9f3dbb237d8949db1d3c1fd88811ad7`
+  - Portable `WirelessBattery.exe`: `d4bebb773f210f06ea3f4aca68d474ed14f9aa952aa991661c9ad38ef227e87e`
+- **VirusTotal:** pending maintainer upload for the exact hashes above. Links will be added to the README and these notes after upload — no fabricated report URLs.
 - Exact SHA-256 values are also included in `SHA256.txt` attached to this release.
 
 The installer is not yet code-signed. Microsoft Defender reports the files clean, but SmartScreen may still show an unknown-publisher warning until signing and reputation are established.
