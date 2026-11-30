@@ -1000,12 +1000,16 @@ fn handle_flyout_action(window: HWND, code: usize, extra: isize) {
                 refresh_flyout();
             }
         }
-        11 => STATE.with(|state| {
-            let mut state = state.borrow_mut();
-            let state = state.as_mut().unwrap();
-            let readings = state.readings.clone();
-            state.do_job(move || Job::Report(support::device_report(readings)));
-        }),
+        11 => {
+            // Listen-only capture can take ~10 s — show a wait toast immediately so users know to wait.
+            show_notice(window, &tr("Device report is being copied, please wait a few seconds."), 0);
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                let state = state.as_mut().unwrap();
+                let readings = state.readings.clone();
+                state.do_job(move || Job::Report(support::device_report(readings)));
+            });
+        }
         12 => {
             let can_install = STATE.with(|state| {
                 let state = state.borrow();
@@ -1165,10 +1169,42 @@ fn notice_colorref(rgb: [u8; 3]) -> COLORREF {
     COLORREF(u32::from(rgb[0]) | (u32::from(rgb[1]) << 8) | (u32::from(rgb[2]) << 16))
 }
 
+/// Toast on the left when the strip is left on that monitor; otherwise on the right.
+fn notice_on_left(monitor: HMONITOR) -> bool {
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+    let name = if unsafe { GetMonitorInfoW(monitor, &mut info.monitorInfo) }.as_bool() {
+        let device = wireless_battery::util::from_wide(&info.szDevice);
+        (!device.is_empty()).then_some(device)
+    } else {
+        None
+    };
+    STATE.with(|state| {
+        let state = state.borrow();
+        let state = state.as_ref().unwrap();
+        if let Some(name) = name.as_ref() {
+            let placement = state.preferences.placement_for(name);
+            if placement.shows() {
+                return placement.is_left();
+            }
+        }
+        let current = current_displays();
+        if let Some(id) = current.iter().find(|id| state.preferences.placement_for(id).shows()) {
+            return state.preferences.placement_for(id).is_left();
+        }
+        state.preferences.default_placement.is_left()
+    })
+}
+
 fn notice(owner: HWND, text: &str) {
+    show_notice(owner, text, 6000);
+}
+
+/// `timeout_ms == 0` keeps the toast until replaced or dismissed (used while a long job runs).
+fn show_notice(owner: HWND, text: &str, timeout_ms: u32) {
     close_notice(owner);
     unsafe {
-        // Bottom-left-ish of the cursor monitor (mockup toast sits near the flyout).
+        // Bottom corner of the cursor monitor, same side as the taskbar strip on that display.
         let mut cursor = POINT::default();
         if GetCursorPos(&mut cursor).is_err() {
             cursor = POINT { x: 0, y: 0 };
@@ -1188,7 +1224,22 @@ fn notice(owner: HWND, text: &str) {
         NOTICE_DPI.set(dpi);
         NOTICE_TEXT.with(|t| *t.borrow_mut() = text.to_owned());
         let lines = text.lines().count().max(1).min(8) as i32;
-        let width = strip::scaled(420, dpi).min(area.right - area.left - 24);
+        // Icon + text + mandatory gap before X + close glyph + pads.
+        let s = |v: i32| strip::scaled(v, dpi);
+        let text_w = {
+            let hdc = GetDC(None);
+            let font = ui_fonts::ui_regular(-s(13));
+            let _ = SelectObject(hdc, font.into());
+            let line = text.lines().next().unwrap_or(text);
+            let wide_line = wide(line);
+            let mut size = SIZE::default();
+            let _ = GetTextExtentPoint32W(hdc, &wide_line, &mut size);
+            let _ = DeleteObject(font.into());
+            let _ = ReleaseDC(None, hdc);
+            size.cx
+        };
+        let needed = s(14) + s(16) + s(10) + text_w + s(16) + s(16) + s(14);
+        let width = needed.max(s(280)).min(area.right - area.left - 24);
         let height = strip::scaled(44 + (lines - 1) * 18, dpi);
         let instance = GetModuleHandleW(None).ok();
         let bg = CreateSolidBrush(COLORREF(NOTICE_BG));
@@ -1203,7 +1254,8 @@ fn notice(owner: HWND, text: &str) {
             ..Default::default()
         };
         let _ = RegisterClassExW(&class);
-        let x = area.left + 12;
+        let on_left = notice_on_left(monitor);
+        let x = if on_left { area.left + 12 } else { area.right - width - 12 };
         let y = area.bottom - height - 12;
         let Ok(window) = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
@@ -1231,7 +1283,9 @@ fn notice(owner: HWND, text: &str) {
         NOTICE.set(window);
         let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
         let _ = InvalidateRect(Some(window), None, false);
-        SetTimer(Some(owner), NOTICE_TIMER, 6000, None);
+        if timeout_ms > 0 {
+            SetTimer(Some(owner), NOTICE_TIMER, timeout_ms, None);
+        }
     }
 }
 
@@ -1300,18 +1354,34 @@ fn paint_notice(window: HWND) {
             notice_colorref(NOTICE_CORAL),
         );
 
+        // Close sits at the right; text must stop with a mandatory gap before it.
+        let close_size = s(16);
+        let close_x = client.right - s(14) - close_size;
+        let text_left = s(40);
+        let text_right = close_x - s(16); // minimum forced gap between text and X
         let _ = SelectObject(memory, body.into());
         SetTextColor(memory, COLORREF(0x00_ff_ff_ff));
         let line = text.lines().next().unwrap_or(text.as_str());
-        let wide_line = wide(line);
-        let _ = TextOutW(memory, s(40), (client.bottom - s(13)) / 2, &wide_line);
+        let mut wide_line = wide(line);
+        let mut text_rc = RECT {
+            left: text_left,
+            top: 0,
+            right: text_right.max(text_left + s(8)),
+            bottom: client.bottom,
+        };
+        let _ = DrawTextW(
+            memory,
+            &mut wide_line,
+            &mut text_rc,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+        );
 
         wireless_battery::icons::draw(
             memory,
             wireless_battery::icons::Icon::Close,
-            client.right - s(28),
-            (client.bottom - s(16)) / 2,
-            s(16),
+            close_x,
+            (client.bottom - close_size) / 2,
+            close_size,
             COLORREF(0x00_cc_cc_cc),
         );
 

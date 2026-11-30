@@ -45,13 +45,11 @@ const FOOTER: i32 = 46;
 const PAD: i32 = 12;
 const MIN_WIDTH: i32 = 320;
 const ICON_COL: i32 = 28;
-/// Reserved right column for the tiered battery glyph (was percent text).
-const PCT_COL: i32 = 58;
-/// Drawn battery icon size inside PCT_COL.
-const BATTERY_SIZE: i32 = 20;
+/// Drawn battery glyph (right-aligned action cluster).
+const BATTERY_SIZE: i32 = 23;
 const EYE_SIZE: i32 = 16;
-/// Gap between pencil / eye / percent cluster.
-const EYE_GAP: i32 = 6;
+/// Equal gap between pencil · eye · battery in the right-aligned action cluster.
+const EYE_GAP: i32 = 8;
 /// Footer: space between SVG glyph and label (icon is 16px).
 const ICON_TEXT_GAP: i32 = 8;
 /// Footer: left inset before the SVG glyph inside a segment.
@@ -458,12 +456,12 @@ fn strip_shown(hidden: &BTreeSet<String>, key: &str) -> bool {
 fn content_width(anchor: POINT, readings: &[DeviceStatus]) -> i32 {
     let area = work_area_at(anchor);
     let max_client = ((area.right - area.left) - 24).max(s(MIN_WIDTH));
-    // Left pad + icon | name… pencil eye | battery + right pad
+    // Left pad + icon | name… pencil · eye · battery (equal gaps) + right pad
     let fixed = s(PAD) + s(ICON_COL)
         + s(EYE_GAP) // after left column rule
         + s(EYE_GAP) + s(EYE_SIZE) // pencil
         + s(EYE_GAP) + s(EYE_SIZE) // eye
-        + s(EYE_GAP) + s(PCT_COL) + s(PAD);
+        + s(EYE_GAP) + s(BATTERY_SIZE) + s(PAD);
     let footer_glyph = s(FOOTER_ICON_LEFT) + s(16) + s(ICON_TEXT_GAP);
     unsafe {
         let hdc = GetDC(None);
@@ -923,8 +921,8 @@ fn draw_row_divider(hdc: HDC, y: i32, width: i32) {
     }
 }
 
-/// Faint vertical column rules (same tone as footer separators), inset from row edges.
-fn draw_column_rules(hdc: HDC, y: i32, row_h: i32, left_x: i32, right_x: i32) {
+/// Faint vertical rule after the device-kind icon (no rule beside pencil/eye/battery).
+fn draw_left_column_rule(hdc: HDC, y: i32, row_h: i32, left_x: i32) {
     unsafe {
         let inset = s(10);
         let top = y + inset;
@@ -936,11 +934,22 @@ fn draw_column_rules(hdc: HDC, y: i32, row_h: i32, left_x: i32, right_x: i32) {
         let old = SelectObject(hdc, pen.into());
         let _ = MoveToEx(hdc, left_x, top, None);
         let _ = LineTo(hdc, left_x, bottom);
-        let _ = MoveToEx(hdc, right_x, top, None);
-        let _ = LineTo(hdc, right_x, bottom);
         let _ = SelectObject(hdc, old);
         let _ = DeleteObject(pen.into());
     }
+}
+
+/// Right-aligned action cluster: pencil · eye · battery with equal gaps.
+/// Returns `(pencil_x, eye_x, batt_x, text_right)`.
+fn action_cluster_x(client_w: i32) -> (i32, i32, i32, i32) {
+    let gap = s(EYE_GAP);
+    let btn = s(EYE_SIZE);
+    let batt = s(BATTERY_SIZE);
+    let batt_x = client_w - s(PAD) - batt;
+    let eye_x = batt_x - gap - btn;
+    let pencil_x = eye_x - gap - btn;
+    let text_right = pencil_x - gap;
+    (pencil_x, eye_x, batt_x, text_right)
 }
 
 fn draw_header(
@@ -1135,16 +1144,13 @@ fn draw_device(
 
         let btn = s(EYE_SIZE);
         let btn_gap = s(EYE_GAP);
-        // [icon] | name… pencil eye | battery
+        // [icon] | name…  pencil · eye · battery (right-aligned, equal gaps)
         let left_rule = s(PAD) + s(ICON_COL);
-        let batt_col = client_w - s(PAD) - s(PCT_COL);
-        let right_rule = batt_col;
-        let eye_x = batt_col - btn_gap - btn;
-        let pencil_x = eye_x - btn_gap - btn;
+        let (pencil_x, eye_x, batt_x, text_right) = action_cluster_x(client_w);
         let text_left = left_rule + btn_gap;
-        let text_max = (pencil_x - btn_gap - text_left).max(s(24));
+        let text_max = (text_right - text_left).max(s(24));
 
-        draw_column_rules(hdc, y, row_h, left_rule, right_rule);
+        draw_left_column_rule(hdc, y, row_h, left_rule);
 
         let icon_color = if low {
             colorref(CORAL)
@@ -1201,15 +1207,14 @@ fn draw_device(
             icons::draw(hdc, eye, eye_x, btn_y, s(14), eye_color);
         }
 
-        // Tiered battery glyph in the right column (exact % stays on the tooltip).
+        // Tiered battery glyph, right-aligned with the action cluster (exact % on tooltip).
         let batt = s(BATTERY_SIZE);
-        let batt_x = batt_col + (s(PCT_COL) - batt).max(0) / 2;
         let batt_y = y + (row_h - batt) / 2;
         let batt_icon = battery_tier_icon(reading.percent);
         let batt_color = colorref(percent_color(reading, low));
         icons::draw(hdc, batt_icon, batt_x, batt_y, batt, batt_color);
         if reading.charging && reading.percent >= 0 {
-            let bolt = (batt * 10 / 20).max(s(10));
+            let bolt = (batt * 10 / 23).max(s(10));
             icons::draw(
                 hdc,
                 Icon::Bolt,
@@ -1227,9 +1232,9 @@ fn draw_device(
             "–".into()
         };
         let batt_rect = RECT {
-            left: batt_col,
+            left: batt_x - s(2),
             top: y,
-            right: client_w - s(PAD),
+            right: client_w - s(PAD) + s(2),
             bottom: y + row_h,
         };
 
@@ -1547,14 +1552,11 @@ fn name_edit_rect(row_top: i32, client_w: i32) -> RECT {
     let gap = s(6);
     let block_h = name_lead + gap + status_px;
     let text_top = row_top + (row_h - block_h) / 2;
-    let btn = s(EYE_SIZE);
     let btn_gap = s(EYE_GAP);
     let left_rule = s(PAD) + s(ICON_COL);
-    let batt_col = client_w - s(PAD) - s(PCT_COL);
-    let eye_x = batt_col - btn_gap - btn;
-    let pencil_x = eye_x - btn_gap - btn;
+    let (_, _, _, text_right) = action_cluster_x(client_w);
     let text_left = left_rule + btn_gap;
-    let text_max = (pencil_x - btn_gap - text_left).max(s(24));
+    let text_max = (text_right - text_left).max(s(24));
     RECT {
         left: text_left,
         top: text_top - s(3),

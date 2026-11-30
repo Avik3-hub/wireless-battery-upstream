@@ -1,4 +1,4 @@
-# Wireless Battery 2.1.0
+# Wireless Battery 2.1.1
 
 Battery levels of your wireless headset, mouse, keyboard and controller, right on the Windows 10/11 taskbar.
 
@@ -16,10 +16,10 @@ Battery levels of your wireless headset, mouse, keyboard and controller, right o
 
 **Download:** https://github.com/cngksy/wireless-battery/releases/latest — `WirelessBattery-Setup.exe` (recommended) or `WirelessBattery-portable.zip`. No GitHub account needed.
 
-- **Wireless Battery - Setup:** [VirusTotal report](https://www.virustotal.com/gui/file/d681cf7cfea7a652732303ef761d633534f2f6a0093eedd13ab66bec60b6b9fe)
-- **Wireless Battery - Portable:** [VirusTotal report](https://www.virustotal.com/gui/file/f141e325341a564886181aa5ae37a485c9aee2582d2f4ae07dc27a8f8da9fd6b)
+- **Wireless Battery - Setup:** [VirusTotal report](https://www.virustotal.com/gui/file/663d0fde6d95a8a36acce40d8f31e780909686c55e5a6cd3938fdc4d97d9df08)
+- **Wireless Battery - Portable:** [VirusTotal report](https://www.virustotal.com/gui/file/35a0f68c3ed525104c264cdf1400517a54b2e94599b3db8814cf555c57103ba0)
 
-Latest changes: [v2.1.0 release notes](https://github.com/cngksy/wireless-battery/releases/tag/v2.1.0)
+Latest changes: [v2.1.1 release notes](https://github.com/cngksy/wireless-battery/releases/tag/v2.1.1)
 
 ## What’s in the app
 

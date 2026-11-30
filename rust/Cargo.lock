@@ -392,7 +392,7 @@ dependencies = [
 
 [[package]]
 name = "wireless-battery"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "embed-resource",
  "serde_json",

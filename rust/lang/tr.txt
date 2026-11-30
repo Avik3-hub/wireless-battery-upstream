@@ -296,6 +296,7 @@ No devices found = Cihaz bulunamadı
 PC battery = Bilgisayar pili
 Start with Windows = Windows ile başlat
 Copy device report = Cihaz raporunu kopyala
+Device report is being copied, please wait a few seconds. = Cihaz raporu kopyalanıyor, lütfen birkaç saniye bekleyin.
 Device report copied to clipboard. = Cihaz raporu panoya kopyalandı.
 Could not copy the device report. = Cihaz raporu kopyalanamadı.
 Install update = Güncellemeyi yükle

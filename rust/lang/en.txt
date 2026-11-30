@@ -297,6 +297,7 @@ No devices found = No devices found
 PC battery = PC battery
 Start with Windows = Start with Windows
 Copy device report = Copy device report
+Device report is being copied, please wait a few seconds. = Device report is being copied, please wait a few seconds.
 Device report copied to clipboard. = Device report copied to clipboard.
 Could not copy the device report. = Could not copy the device report.
 Install update = Install update
