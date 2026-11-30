@@ -1,12 +1,18 @@
 $ErrorActionPreference = 'Stop'
-$sourceRevision = '9d18950df542a9cb8f9564564a6bd673099f5b3c'
+$repoRoot = Split-Path $PSScriptRoot -Parent
+$legacy = Join-Path $repoRoot 'legacy'
+$buildScript = Join-Path $legacy 'build.ps1'
+if (-not (Test-Path -LiteralPath $buildScript)) {
+    throw "Legacy C# build script not found at $buildScript"
+}
 $target = Join-Path $PSScriptRoot 'target'
 $scratch = Join-Path $target ('classic-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $scratch -Force | Out-Null
-$archive = Join-Path $scratch 'source.zip'
-git -C (Split-Path $PSScriptRoot -Parent) archive --format=zip --output=$archive $sourceRevision
-if ($LASTEXITCODE -ne 0) { throw 'Could not export the released C# source.' }
-Expand-Archive -LiteralPath $archive -DestinationPath $scratch
+Copy-Item -Path (Join-Path $legacy '*') -Destination $scratch -Force
+$assetsSrc = Join-Path $repoRoot 'assets'
+$assetsDst = Join-Path $scratch 'assets'
+New-Item -ItemType Directory -Path $assetsDst -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $assetsSrc 'WirelessBattery.ico') -Destination (Join-Path $assetsDst 'WirelessBattery.ico') -Force
 $appPath = Join-Path $scratch 'App.cs'
 $source = [IO.File]::ReadAllText($appPath)
 $anchor = '  if(args.Contains("--scan"))'
