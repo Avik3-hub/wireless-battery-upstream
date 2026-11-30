@@ -1,11 +1,12 @@
 use std::ffi::c_void;
 use std::slice;
 
-use windows::Win32::Foundation::{COLORREF, HWND, POINT, SIZE};
+use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::UI::WindowsAndMessaging::{ULW_ALPHA, UpdateLayeredWindow};
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, ULW_ALPHA, UpdateLayeredWindow};
 use wireless_battery::device::DeviceStatus;
 use wireless_battery::ui_fonts;
+use wireless_battery::util::reg_get_dword;
 
 pub const CAPACITY: usize = 5;
 
@@ -35,19 +36,100 @@ pub fn cell_width(reading: &DeviceStatus, dpi: i32) -> i32 {
     scaled(66 + if reading.charging { 10 } else { 0 } + extra, dpi)
 }
 
+/// Status tint for charts / history chips (always the light-glyph palette).
 pub fn color(reading: &DeviceStatus) -> [u8; 3] {
+    color_for(reading, false)
+}
+
+/// Strip glyph tint. `dark_glyphs` is true on light taskbars (near-black ink).
+pub fn color_for(reading: &DeviceStatus, dark_glyphs: bool) -> [u8; 3] {
     if reading.asleep || !reading.connected {
-        [155, 155, 155]
+        if dark_glyphs { [110, 110, 110] } else { [155, 155, 155] }
     } else if reading.charging {
         [111, 224, 140]
     } else if (0..=25).contains(&reading.percent) {
         [255, 112, 112]
+    } else if dark_glyphs {
+        // Near-black so antialiased edges stay readable on white taskbars.
+        [18, 18, 18]
     } else {
         [255, 255, 255]
     }
 }
 
-pub fn render(window: HWND, size: SIZE, dpi: i32, readings: &[DeviceStatus], drag: Option<&DragPaint>) -> bool {
+/// Whether strip icons/text should be dark (for a light taskbar background).
+///
+/// Prefers a short luminance sample of the taskbar beside the strip; falls back to
+/// `SystemUsesLightTheme` (the OS switch tray apps usually follow). No preference is stored —
+/// this stays independent of flyout Light mode.
+pub fn dark_glyphs_for_taskbar(taskbar: HWND, strip_screen: RECT) -> bool {
+    match sample_taskbar_luminance(taskbar, strip_screen) {
+        Some(lum) if lum >= 160 => true,
+        Some(lum) if lum <= 96 => false,
+        _ => system_uses_light_theme(),
+    }
+}
+
+fn system_uses_light_theme() -> bool {
+    // Absent → dark system UI (Windows default for taskbar / Start).
+    reg_get_dword(
+        r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        "SystemUsesLightTheme",
+    ) == Some(1)
+}
+
+fn sample_taskbar_luminance(taskbar: HWND, strip_screen: RECT) -> Option<u32> {
+    unsafe {
+        let mut bar = RECT::default();
+        GetWindowRect(taskbar, &mut bar).ok()?;
+        let mid_y = (bar.top + bar.bottom) / 2;
+        let pad = ((bar.bottom - bar.top) / 6).max(4);
+        // Stay on the taskbar chrome, outside our layered strip (icons nearby can skew color).
+        let candidates = [
+            POINT { x: strip_screen.left - pad, y: mid_y },
+            POINT { x: strip_screen.right + pad, y: mid_y },
+            POINT { x: strip_screen.left - pad * 3, y: mid_y },
+            POINT { x: strip_screen.right + pad * 3, y: mid_y },
+        ];
+        let screen = GetDC(None);
+        if screen.is_invalid() {
+            return None;
+        }
+        let mut samples = Vec::with_capacity(candidates.len());
+        for point in candidates {
+            if point.x < bar.left || point.x >= bar.right {
+                continue;
+            }
+            if point.x >= strip_screen.left && point.x < strip_screen.right {
+                continue;
+            }
+            let color = GetPixel(screen, point.x, point.y);
+            if color.0 == u32::MAX {
+                continue;
+            }
+            let r = color.0 & 0xff;
+            let g = (color.0 >> 8) & 0xff;
+            let b = (color.0 >> 16) & 0xff;
+            // Rec. 601 luma, 0..=255.
+            samples.push((299 * r + 587 * g + 114 * b) / 1000);
+        }
+        ReleaseDC(None, screen);
+        if samples.is_empty() {
+            return None;
+        }
+        samples.sort_unstable();
+        Some(samples[samples.len() / 2])
+    }
+}
+
+pub fn render(
+    window: HWND,
+    size: SIZE,
+    dpi: i32,
+    readings: &[DeviceStatus],
+    drag: Option<&DragPaint>,
+    dark_glyphs: bool,
+) -> bool {
     unsafe {
         let screen = GetDC(None);
         let memory = CreateCompatibleDC(Some(screen));
@@ -71,6 +153,7 @@ pub fn render(window: HWND, size: SIZE, dpi: i32, readings: &[DeviceStatus], dra
             let text = ui_fonts::ui_quality(-scaled(12, dpi), FW_NORMAL.0 as i32, ANTIALIASED_QUALITY);
             let previous_font = SelectObject(memory, icon.into());
             SetBkMode(memory, TRANSPARENT);
+            // Coverage is taken from the blue channel after GDI draws; keep white ink and tint via premultiply.
             SetTextColor(memory, COLORREF(0x00ff_ffff));
 
             let drag_key = drag.map(|d| d.key.as_str());
@@ -82,17 +165,18 @@ pub fn render(window: HWND, size: SIZE, dpi: i32, readings: &[DeviceStatus], dra
                 let width = cell_width(reading, dpi);
                 if drag_key == Some(reading.key.as_str()) {
                     // Leave a soft gap; the chip is drawn later under the cursor.
-                    draw_gap(memory, left, width, size.cy, dpi);
+                    draw_gap(memory, left, width, size.cy, dpi, dark_glyphs);
                     floating = Some((reading, width));
                     left += width;
-                    boundaries.push((left as usize, [40, 40, 40]));
+                    let gap_tint = if dark_glyphs { [200, 200, 200] } else { [40, 40, 40] };
+                    boundaries.push((left as usize, gap_tint));
                     continue;
                 }
                 let phase = drag.map(|d| d.phase);
                 let offset = phase.map_or(0, |phase| if (phase as usize + index) % 2 == 0 { scaled(1, dpi) } else { -scaled(1, dpi) });
                 draw_device(memory, icon, text, reading, left, offset, size.cy, dpi);
                 left += width;
-                boundaries.push((left as usize, color(reading)));
+                boundaries.push((left as usize, color_for(reading, dark_glyphs)));
             }
 
             let _ = GdiFlush();
@@ -114,7 +198,7 @@ pub fn render(window: HWND, size: SIZE, dpi: i32, readings: &[DeviceStatus], dra
             if let (Some(drag), Some((reading, width))) = (drag, floating) {
                 let lift = scaled(5, dpi);
                 let float_x = (drag.cursor_x - drag.grab_dx).clamp(0, (size.cx - width).max(0));
-                blit_floating_chip(memory, pixels, size, dpi, reading, float_x, lift, width, icon, text);
+                blit_floating_chip(memory, pixels, size, dpi, reading, float_x, lift, width, icon, text, dark_glyphs);
             }
 
             let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
@@ -161,12 +245,13 @@ unsafe fn draw_device(hdc: HDC, icon: HFONT, text: HFONT, reading: &DeviceStatus
     }
 }
 
-unsafe fn draw_gap(hdc: HDC, left: i32, width: i32, height: i32, dpi: i32) {
+unsafe fn draw_gap(hdc: HDC, left: i32, width: i32, height: i32, dpi: i32, dark_glyphs: bool) {
     unsafe {
         // Dim pill so the empty slot is visible while dragging.
         let pad = scaled(4, dpi);
         let top = scaled(6, dpi);
-        let brush = CreateSolidBrush(COLORREF(0x00_28_28_28));
+        let fill = if dark_glyphs { 0x00_d0_d0_d0 } else { 0x00_28_28_28 };
+        let brush = CreateSolidBrush(COLORREF(fill));
         let previous = SelectObject(hdc, brush.into());
         let pen = SelectObject(hdc, GetStockObject(NULL_PEN));
         let _ = RoundRect(hdc, left + pad, top, left + width - pad, height - top, scaled(8, dpi), scaled(8, dpi));
@@ -187,6 +272,7 @@ unsafe fn blit_floating_chip(
     width: i32,
     icon: HFONT,
     text: HFONT,
+    dark_glyphs: bool,
 ) {
     unsafe {
         let chip_h = size.cy;
@@ -216,7 +302,7 @@ unsafe fn blit_floating_chip(
         draw_device(chip_dc, icon, text, reading, 0, -lift / 2, chip_h, dpi);
         let _ = GdiFlush();
 
-        let tint = color(reading);
+        let tint = color_for(reading, dark_glyphs);
         let chip_pixels = slice::from_raw_parts_mut(chip_data.cast::<u32>(), (width * chip_h) as usize);
         for pixel in chip_pixels.iter_mut() {
             let coverage = (*pixel & 255) as u8;
@@ -287,5 +373,20 @@ mod tests {
         assert_eq!(color(&reading), [111, 224, 140]);
         assert_eq!(cell_width(&reading, 96), width + 10);
         assert_eq!(premultiplied(0, color(&reading)), 0x0100_0000);
+    }
+
+    #[test]
+    fn dark_glyphs_use_near_black_for_normal_levels() {
+        let reading = DeviceStatus { percent: 82, connected: true, ..Default::default() };
+        assert_eq!(color_for(&reading, false), [255, 255, 255]);
+        assert_eq!(color_for(&reading, true), [18, 18, 18]);
+        assert_eq!(color_for(&reading, true), color_for(&DeviceStatus {
+            percent: 82,
+            connected: true,
+            charging: false,
+            ..Default::default()
+        }, true));
+        let charging = DeviceStatus { percent: 82, connected: true, charging: true, ..Default::default() };
+        assert_eq!(color_for(&charging, true), [111, 224, 140]);
     }
 }

@@ -294,7 +294,8 @@ The widget is hidden on that taskbar until there is room again. You can also mov
 Speaker = Altoparlante
 No devices found = Nessun dispositivo trovato
 PC battery = Batteria del PC
-Start with Windows = Avvia con Windows
+Start with Windows = Avvia con Windows
+Light mode = Modalità chiara
 Copy device report = Copia rapporto del dispositivo
 Device report copied to clipboard. = Rapporto copiato negli appunti.
 Could not copy the device report. = Impossibile copiare il rapporto.

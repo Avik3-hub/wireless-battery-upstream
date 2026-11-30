@@ -8,9 +8,31 @@ Produce the release binaries you will actually upload (do not rescan an intermed
 
 - `WirelessBattery-Setup.exe`
 - `WirelessBattery-portable.zip` (scan the portable `WirelessBattery.exe` inside, matching README / release notes)
-- `SHA256.txt` (or regenerate hashes for those final files)
+- `SHA256.txt` — **always** generate with the script below; never hand-edit or paste `Get-FileHash` output
 
-Rebuilds change hashes — treat a new binary as a new release candidate and restart scans.
+### Generate `SHA256.txt` (required)
+
+After the final Setup + portable EXE exist (same files you will upload):
+
+```powershell
+# Prefer hashing the portable EXE you put in the ZIP (release name WirelessBattery.exe):
+.\scripts\write-sha256-manifest.ps1 `
+  -SetupPath .\WirelessBattery-Setup.exe `
+  -PortablePath .\WirelessBattery.exe `
+  -OutFile .\SHA256.txt
+
+# Then verify before Defender / VirusTotal / publish:
+.\scripts\verify-sha256-manifest.ps1 `
+  -ManifestPath .\SHA256.txt `
+  -SetupPath .\WirelessBattery-Setup.exe `
+  -PortablePath .\WirelessBattery.exe
+```
+
+The writer emits **sha256sum** field order only (`<64-hex>␠␠<filename>`). Do **not** paste `Get-FileHash` tables or filename-first lines (`WirelessBattery-Setup.exe  <hash>`). That layout made updates fail with “A unique SHA-256 checksum for the installer is required.” on v2.0.1 / v2.1.1.
+
+`verify-sha256-manifest.ps1` must pass before publish. It fails if the Setup line is missing/unparseable or the hash does not match the Setup file on disk.
+
+Rebuilds change hashes — treat a new binary as a new release candidate, regenerate `SHA256.txt` with the script, and restart scans.
 
 ## 2. Windows Defender scan (required)
 
@@ -91,7 +113,14 @@ Use a documentation-only commit for README / notes hash updates when the release
 
 | Gate | Pass condition |
 |------|----------------|
+| SHA256.txt | Written by `scripts/write-sha256-manifest.ps1`; `scripts/verify-sha256-manifest.ps1` exits 0 |
 | Defender | Exit code 0 on custom file scans; no new threats in `Get-MpThreatDetection` for these artifacts |
 | VirusTotal | Reports exist for exact Setup + Portable hashes |
 | Docs | VT links + hashes in release notes **and** README |
-| Publish | Only after the three rows above |
+| Publish | Only after the four rows above |
+
+## After a device-support release
+
+1. Post the pending reporter replies from `docs/device-support-replies-pending.md` (GitHub issues + Reddit/forum paste texts).
+2. Close matched GitHub issues once the reply is up (or leave open until the reporter confirms).
+3. Clear or archive sections in that file after posting so the next release does not re-send old notes.

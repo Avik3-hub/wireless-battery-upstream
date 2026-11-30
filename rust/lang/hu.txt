@@ -294,7 +294,8 @@ The widget is hidden on that taskbar until there is room again. You can also mov
 Speaker = Hangszóró
 No devices found = Nem található eszköz
 PC battery = Számítógép akkumulátora
-Start with Windows = Indítás a Windowsszal
+Start with Windows = Indítás a Windowsszal
+Light mode = Világos mód
 Copy device report = Eszközjelentés másolása
 Device report copied to clipboard. = Az eszközjelentés a vágólapra került.
 Could not copy the device report. = Az eszközjelentés nem másolható.

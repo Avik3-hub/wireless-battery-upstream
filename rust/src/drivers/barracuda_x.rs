@@ -1,6 +1,8 @@
-//! Razer Barracuda X (2022) headset on its 2.4 GHz dongle: 1532:0550 (YS-Tech bridge) or 1532:0552
-//! (Macronix bridge). Both forward Airoha commands (50 41 ... out, 50 49 ... back) to the headset and
-//! differ only in the HID framing around them.
+//! Razer Barracuda X (2022) headset on its 2.4 GHz dongle: 1532:0550 (YS-Tech bridge), 1532:0552
+//! (Macronix bridge), and the later Windows composite ids 1532:0536 / 1532:0535 from issue #19
+//! (0536 exposes FF00 64/64 like YS-Tech; 0535 is feature-only and is claimed alongside 0536 so it
+//! is not listed twice). Bridges forward Airoha commands (50 41 ... out, 50 49 ... back) and differ
+//! mainly in the HID framing around them.
 //!
 //! Protocol as documented by barracuda-x-battery (MIT, github.com/nightdevx/barracuda-x-battery,
 //! barracuda.py; the GETs were checked on a 1532:0550 receiver), which took the YS-Tech framing from
@@ -21,15 +23,19 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::device::{DeviceKind, DeviceStatus, PollContext};
 use crate::hid::{HidColl, HidDev};
-use crate::util::{Deadline, hex4};
+use crate::util::Deadline;
 
 const VID: u16 = 0x1532;
-const DONGLES: [u16; 2] = [0x0550, 0x0552];
+/// (pid, report-id bridge). 0536 uses the YS-Tech framing on the writable FF00 collection from #19.
+const DONGLES: [(u16, u8); 3] = [(0x0550, YS_TECH), (0x0552, MACRONIX), (0x0536, YS_TECH)];
+/// Secondary interface of the #19 composite dongle (FF00 in=64 out=0): claimed with 0536, never written.
+const COMPANION: [(u16, u16); 1] = [(0x0536, 0x0535)];
 const LEN: usize = 64;
 const YS_TECH: u8 = 0x02;
 const MACRONIX: u8 = 0x01;
 const BATTERY: u8 = 0x21;
 const CABLE: u8 = 0x2A;
+const SHARED_KEY: &str = "barracudax2022";
 
 static SEQ: AtomicU8 = AtomicU8::new(0);
 
@@ -168,10 +174,9 @@ impl Dongle {
     }
 }
 
-fn read(c: &HidColl, pid: u16) -> Option<(i32, bool)> {
+fn read(c: &HidColl, rid: u8) -> Option<(i32, bool)> {
     let d = HidDev::open(c)?;
     d.flush();
-    let rid = if pid == 0x0552 { MACRONIX } else { YS_TECH };
     let mut g = Dongle { d, rid, frames: Frames::default() };
     if rid == MACRONIX && g.d.write(&[MACRONIX, 0x40]) {
         let end = Deadline::in_ms(500);
@@ -181,6 +186,7 @@ fn read(c: &HidColl, pid: u16) -> Option<(i32, bool)> {
             }
         }
     }
+    // Same validation as 0550/0552: remote mode must ACK, then GET 0x21 must be 0..=100.
     if !g.remote(true) {
         return None;
     }
@@ -190,15 +196,24 @@ fn read(c: &HidColl, pid: u16) -> Option<(i32, bool)> {
     level.map(|l| (l as i32, cable))
 }
 
+fn claim_companions(ctx: &mut PollContext, pid: u16) {
+    for (primary, companion) in COMPANION {
+        if primary == pid {
+            ctx.claim(VID, companion);
+        }
+    }
+}
+
 pub fn poll(ctx: &mut PollContext) {
-    for pid in DONGLES {
+    for &(pid, rid) in &DONGLES {
         if ctx.is_claimed(VID, pid) {
             continue;
         }
+        // Require a writable FF00 collection: issue #19's 0535 (out=0) is never probed.
         let colls = ctx.find(VID, pid, |c| c.page() == 0xFF00 && c.out_len() as usize == LEN && c.in_len() as usize == LEN);
         let Some(first) = colls.first() else { continue };
         let base = DeviceStatus {
-            key: format!("barracudax2022:{}", hex4(pid)),
+            key: SHARED_KEY.into(),
             name: "Razer Barracuda X".into(),
             kind: DeviceKind::Headset,
             via: "2.4 GHz dongle".into(),
@@ -206,11 +221,20 @@ pub fn poll(ctx: &mut PollContext) {
             grace_sec: 600,
             ..Default::default()
         };
-        let s = match read(first, pid) {
+        let s = match read(first, rid) {
             Some((level, charging)) => DeviceStatus { percent: level, charging, ..base },
-            None => DeviceStatus { connected: false, ..base },
+            None => DeviceStatus { connected: false, percent: 0, ..base },
         };
-        ctx.add(s, VID, pid);
+        if let Some(existing) = ctx.out.iter_mut().find(|o| o.key == SHARED_KEY) {
+            if s.connected && (!existing.connected || (s.charging && !existing.charging)) {
+                let hw = existing.hw.or(s.hw);
+                *existing = DeviceStatus { hw, ..s };
+            }
+            ctx.claim(VID, pid);
+        } else {
+            ctx.add(s, VID, pid);
+        }
+        claim_companions(ctx, pid);
     }
 }
 
@@ -253,5 +277,20 @@ mod tests {
         assert_eq!(get_value(&got[0], CABLE), None);
         let ys = [&[YS_TECH, full.len() as u8][..], &full].concat();
         assert_eq!(Frames::default().feed(chunk(&ys, YS_TECH)).len(), 1);
+    }
+
+    #[test]
+    fn issue19_pids_use_shared_key_and_ys_tech_on_0536() {
+        assert!(DONGLES.iter().any(|&(pid, rid)| pid == 0x0536 && rid == YS_TECH));
+        assert!(DONGLES.iter().any(|&(pid, _)| pid == 0x0550));
+        assert!(DONGLES.iter().any(|&(pid, rid)| pid == 0x0552 && rid == MACRONIX));
+        assert_eq!(COMPANION, [(0x0536, 0x0535)]);
+        assert_eq!(SHARED_KEY, "barracudax2022");
+        // poll() keeps only GET 0x21 values in 0..=100 (same gate as 0550/0552).
+        let over = [0x50u8, 0x49, 0x08, 0, 0, 0, 0, 0, 0x04, 0x00, BATTERY, 0x01, 0x01, 0x65];
+        assert_eq!(get_value(&over, BATTERY), Some(101));
+        assert!(get_value(&over, BATTERY).filter(|&l| l <= 100).is_none());
+        let ok = [0x50u8, 0x49, 0x08, 0, 0, 0, 0, 0, 0x04, 0x00, BATTERY, 0x01, 0x01, 42];
+        assert_eq!(get_value(&ok, BATTERY).filter(|&l| l <= 100), Some(42));
     }
 }

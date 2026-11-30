@@ -294,7 +294,8 @@ The widget is hidden on that taskbar until there is room again. You can also mov
 Speaker = Hoparlör
 No devices found = Cihaz bulunamadı
 PC battery = Bilgisayar pili
-Start with Windows = Windows ile başlat
+Start with Windows = Windows ile başlat
+Light mode = Aydınlık mod
 Copy device report = Cihaz raporunu kopyala
 Device report is being copied, please wait a few seconds. = Cihaz raporu kopyalanıyor, lütfen birkaç saniye bekleyin.
 Device report copied to clipboard. = Cihaz raporu panoya kopyalandı.

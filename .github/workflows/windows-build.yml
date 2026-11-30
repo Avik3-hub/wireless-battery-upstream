@@ -1,7 +1,10 @@
-# CI builds artifacts only. Publishing a GitHub release still requires the local
-# maintainer gate in docs/release-checklist.md: Windows Defender scan + VirusTotal
-# for Setup and Portable, then VT links/hashes in release notes AND README.
-# Do not add automated VirusTotal uploads here unless API secrets are intentionally configured.
+# CI builds artifacts only and generates/verifies SHA256.txt (sha256sum order) so
+# bad field order cannot slip through unnoticed. Publishing a GitHub release still
+# requires the local maintainer gate in docs/release-checklist.md: regenerate
+# SHA256.txt from the final scanned files via scripts/write-sha256-manifest.ps1,
+# Windows Defender + VirusTotal for Setup and Portable, then VT links/hashes in
+# release notes AND README. Do not add automated VirusTotal uploads here unless
+# API secrets are intentionally configured.
 name: Build Windows installer
 
 on:
@@ -49,6 +52,18 @@ jobs:
           & $compiler installer.iss
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed.' }
 
+      - name: Write and verify SHA256.txt
+        shell: powershell
+        run: |
+          # CI reminder: this catches bad field order / mismatched Setup hashes early.
+          # Maintainer publish still requires docs/release-checklist.md (Defender + VT).
+          # Regenerate SHA256.txt from the final scanned files before a GitHub release.
+          Set-Location $env:GITHUB_WORKSPACE
+          .\scripts\write-sha256-manifest.ps1 -ArtifactDir .\rust\target\release
+          if ($LASTEXITCODE -ne 0) { throw 'write-sha256-manifest.ps1 failed.' }
+          .\scripts\verify-sha256-manifest.ps1 -ArtifactDir .\rust\target\release
+          if ($LASTEXITCODE -ne 0) { throw 'verify-sha256-manifest.ps1 failed.' }
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: wireless-battery-windows
@@ -56,4 +71,5 @@ jobs:
             rust/target/release/wireless-battery.exe
             rust/target/release/WirelessBattery-Compat.exe
             rust/target/release/WirelessBattery-Setup.exe
+            rust/target/release/SHA256.txt
           if-no-files-found: error

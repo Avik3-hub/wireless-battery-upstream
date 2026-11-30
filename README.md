@@ -33,7 +33,7 @@ Wireless Battery is a small tray app: it reads the battery level of your wireles
 
 ![Wireless Battery flyout with devices, battery glyphs, and footer actions](docs/flyout.png)
 
-**Settings & placement.** From **Settings** you can put the strip on **Display N → Left / Right / Off**, toggle the taskbar strip, Start with Windows, low-battery threshold, copy a device report, and check for updates. Cascades open inward (strip on the right → menus open left) so nothing spills off the active screen.
+**Settings & placement.** From **Settings** you can put the strip on **Display N → Left / Right / Off**, toggle the taskbar strip, Start with Windows, low-battery threshold, copy a device report, check for updates, and **Exit** the app. Cascades open inward (strip on the right → menus open left) so nothing spills off the active screen.
 
 ![Flyout with Settings cascading left for a right-side strip](docs/settings.png)
 
@@ -53,6 +53,7 @@ Setup needs no administrator rights (Start menu + uninstaller). Portable: extrac
 - If your device does not show up, use **Add wireless device** or **Copy device report** under Settings. Paste the report with Ctrl+V. No browser page is opened. The report contains no device paths, serial numbers or Bluetooth device names. For a headset, one report while charging and one while not charging helps the most.
 - The app checks GitHub for the latest version 30 seconds after starting and every 6 hours after that. When a new version is out, it shows one notification. **Check for updates** can install the official build after a SHA-256 check. Info such as “already up to date” appears as a toast.
 - **Start with Windows** manages the startup entry for your user account (defaults to On for new installs).
+- To quit, open the flyout → **Settings** → **Exit** (removes the tray icon and strips; no Task Manager needed).
 - The app includes English plus 21 localization packs and follows the Windows display language automatically.
 - Battery levels refresh automatically every 60 seconds; USB plug/unplug also triggers a refresh. Use **Refresh devices** to scan right away.
 - Disconnected devices keep their last reported level (and stay visible unless you hide them). Low-battery alerts use current readings.
@@ -147,7 +148,7 @@ The installer is built with Inno Setup 6 from `rust/installer.iss`.
 
 **Maintainer gate (golden rule):** never ship Setup/Portable without a clean Windows Defender scan and VirusTotal reports for both EXEs, with VT links and SHA-256 in the release notes **and** this README. Follow [`docs/release-checklist.md`](docs/release-checklist.md) for the exact Defender commands and step order.
 
-Before publishing, scan the final `WirelessBattery-Setup.exe` and the `WirelessBattery.exe` from the portable ZIP with Microsoft Defender and submit both to VirusTotal. If a VirusTotal report already exists for the exact file, reuse it. Verify both report hashes against `SHA256.txt` and link the completed reports under **VirusTotal** in the release notes. Rebuilding or signing the files changes their hashes and requires scanning the final files again.
+Generate `SHA256.txt` with `scripts/write-sha256-manifest.ps1` and confirm it with `scripts/verify-sha256-manifest.ps1` before publishing — never paste `Get-FileHash` output by hand. Then scan the final `WirelessBattery-Setup.exe` and the `WirelessBattery.exe` from the portable ZIP with Microsoft Defender and submit both to VirusTotal. If a VirusTotal report already exists for the exact file, reuse it. Verify both report hashes against `SHA256.txt` and link the completed reports under **VirusTotal** in the release notes. Rebuilding or signing the files changes their hashes and requires regenerating `SHA256.txt` and scanning the final files again.
 
 Use the versioned GitHub release page for scan links in the README bundled with the installer and portable ZIP. After scanning the final files, update both direct links and the What's new summary at the top of the repository README in a documentation-only commit. Keep the release tag on the commit used to build the scanned files.
 

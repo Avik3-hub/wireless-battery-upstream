@@ -63,6 +63,9 @@ fn legacy_key(key: &str, name: &str) -> String {
     if key == "mouse" && atk_x1_se_alias(&normalize(name)) {
         return "compx:atk10c9".into();
     }
+    if key == "mouse" && atk_f1_pro_alias(&normalize(name)) {
+        return "compx:373b:101b".into();
+    }
     format!("legacy:{key}")
 }
 
@@ -102,6 +105,12 @@ fn atk_x1_se_alias(normalized: &str) -> bool {
     ) || normalized.starts_with("atk x1 se")
 }
 
+/// Issue #21: native "ATK 8K mouse", legacy "ATK Mouse 8K" (dongle product stripped), and the
+/// cable identity "ATK F1 PRO" are one physical mouse behind 373B:101B / 1014.
+fn atk_f1_pro_alias(normalized: &str) -> bool {
+    matches!(normalized, "atk 8k mouse" | "atk mouse 8k" | "atk f1 pro" | "atk mouse 8k dongle")
+}
+
 fn normalize(name: &str) -> String {
     let name = name.to_ascii_lowercase();
     let name = name.strip_prefix("logitech ").unwrap_or(&name);
@@ -109,8 +118,12 @@ fn normalize(name: &str) -> String {
     let name = name.strip_suffix(" wireless gaming mouse").unwrap_or(name);
     let name = name.strip_suffix(" gaming headset").unwrap_or(name);
     let name = name.strip_suffix(" nearlink").unwrap_or(name);
+    let name = name.strip_suffix(" dongle").unwrap_or(name).trim();
     if atk_x1_se_alias(name) || name == "atk mouse" {
         return "atk x1 se".into();
+    }
+    if atk_f1_pro_alias(name) {
+        return "atk f1 pro".into();
     }
     match name {
         "vxe r1 / nordicmouse" | "vxe dragonfly r1" => "vxe r1".into(),
@@ -145,6 +158,9 @@ pub fn canonical_device_key(key: &str, name: &str) -> String {
     if atk_x1_se_alias(&n) || n == "atk x1 se" {
         return "compx:atk10c9".into();
     }
+    if atk_f1_pro_alias(&n) || n == "atk f1 pro" {
+        return "compx:373b:101b".into();
+    }
     if n == "arctis nova 4" {
         return "steelseries:12F2".into();
     }
@@ -164,8 +180,12 @@ fn prefer(existing: &DeviceStatus, incoming: &DeviceStatus) -> bool {
 pub fn collapse_duplicates(readings: &mut Vec<DeviceStatus>) {
     for reading in readings.iter_mut() {
         reading.key = canonical_device_key(&reading.key, &reading.name);
-        if atk_x1_se_alias(&normalize(&reading.name)) {
+        let n = normalize(&reading.name);
+        if atk_x1_se_alias(&n) {
             reading.name = "ATK X1 SE".into();
+        } else if n == "atk f1 pro" && reading.name.to_ascii_lowercase().contains("f1") {
+            // Cable path already named the model; keep it. Other 101B mice stay "ATK 8K mouse".
+            reading.name = "ATK F1 PRO".into();
         }
     }
     let mut i = 0;
@@ -274,5 +294,35 @@ mod tests {
         ];
         collapse_duplicates(&mut readings);
         assert_eq!(readings.len(), 2);
+    }
+
+    #[test]
+    fn atk_f1_pro_dongle_and_legacy_usb_hid_collapse_to_one() {
+        // Issue #21: native CompX reader + C# compat "ATK Mouse 8K" / USB HID on the same 101B dongle.
+        let mut readings = vec![
+            DeviceStatus {
+                key: "compx:373b:101b".into(),
+                name: "ATK 8K mouse".into(),
+                kind: DeviceKind::Mouse,
+                percent: 100,
+                via: "2.4 GHz receiver".into(),
+                ..Default::default()
+            },
+            DeviceStatus {
+                key: "legacy:mouse".into(),
+                name: "ATK Mouse 8K".into(),
+                kind: DeviceKind::Mouse,
+                percent: 100,
+                via: "USB HID".into(),
+                ..Default::default()
+            },
+        ];
+        assert!(same_physical_device(&readings[0], &readings[1]));
+        collapse_duplicates(&mut readings);
+        assert_eq!(readings.len(), 1);
+        assert_eq!(readings[0].key, "compx:373b:101b");
+        assert_eq!(legacy_key("mouse", "ATK Mouse 8K"), "compx:373b:101b");
+        assert_eq!(normalize("ATK F1 PRO"), "atk f1 pro");
+        assert_eq!(normalize("ATK 8K mouse"), "atk f1 pro");
     }
 }

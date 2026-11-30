@@ -294,7 +294,8 @@ The widget is hidden on that taskbar until there is room again. You can also mov
 Speaker = Гучномовець
 No devices found = Пристрої не знайдено
 PC battery = Акумулятор комп’ютера
-Start with Windows = Запускати разом із Windows
+Start with Windows = Запускати разом із Windows
+Light mode = Світла тема
 Copy device report = Копіювати звіт про пристрій
 Device report copied to clipboard. = Звіт скопійовано до буфера обміну.
 Could not copy the device report. = Не вдалося скопіювати звіт.

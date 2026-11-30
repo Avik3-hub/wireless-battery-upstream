@@ -14,6 +14,8 @@ mod flyout;
 mod soft_shadow;
 mod chart;
 mod setup;
+mod theme;
+mod app_icon;
 
 use wireless_battery::i18n;
 

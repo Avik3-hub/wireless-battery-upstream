@@ -113,7 +113,9 @@ public static class Batteries {
  // Same scope as BatteryHub's kysona.cpp (see README references).
  public static bool IsCompxExcluded(ushort vid,ushort pid) {
   // ATK headsets (serial protocol), ATK 8K Nano (Holtek) and AULA/MCHOSE keyboard receivers.
-  if(vid==0x373B)return pid==0x11CA||pid==0x11CB||pid==0x1203||pid==0x1204||pid==0x1178;
+  // 101B/1014 (ATK F1 PRO / ATK Mouse 8K Dongle) are owned by the Rust CompX reader — leaving
+  // them here duplicated the dongle as "ATK Mouse 8K • USB HID" beside the native entry (#21).
+  if(vid==0x373B)return pid==0x11CA||pid==0x11CB||pid==0x1203||pid==0x1204||pid==0x1178||pid==0x101B||pid==0x1014;
   if(vid==0x3554)return pid==0xFA09||pid==0xFB40;
   return true;
  }
