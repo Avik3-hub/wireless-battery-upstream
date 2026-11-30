@@ -42,10 +42,9 @@ static class LogitechReceivers {
   }
   if(state==null)return null;
 
-  if(channel.Info.Pid==SuperstrikeReceiver) {
-   state.Name="Logitech PRO X2 SUPERSTRIKE";
-   state.Kind="Mouse";
-  }else{
+  // C54D is shared by PRO X SUPERLIGHT 2 / DEX and PRO X2 SUPERSTRIKE. Never invent a model
+  // name from the receiver PID alone — that created duplicate tray rows next to G HUB / BT.
+  {
    byte nameFeature=FindFeature(channel,slot,0x0005,clock);
    string name=null;
    string kind=null;
@@ -57,8 +56,13 @@ static class LogitechReceivers {
      else if(type[0]>=3&&type[0]<=5)kind="Mouse";
     }
    }
-   name=string.IsNullOrWhiteSpace(name)?"Logitech "+channel.Info.Pid.ToString("X4")+" #"+slot:name;
-   if(!name.StartsWith("Logitech ",StringComparison.OrdinalIgnoreCase))name="Logitech "+name;
+   if(string.IsNullOrWhiteSpace(name)) {
+    // Fallback only when DEVICE_NAME is unavailable (C54D was historically Superstrike-only here).
+    name=channel.Info.Pid==SuperstrikeReceiver?"Logitech PRO X2 SUPERSTRIKE":"Logitech "+channel.Info.Pid.ToString("X4")+" #"+slot;
+    if(channel.Info.Pid==SuperstrikeReceiver)kind="Mouse";
+   }else if(!name.StartsWith("Logitech ",StringComparison.OrdinalIgnoreCase)) {
+    name="Logitech "+name;
+   }
    state.Name=name;
    state.Kind=kind??WindowsDevices.KindFromClass(0,name);
   }

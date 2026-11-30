@@ -111,11 +111,117 @@ fn atk_f1_pro_alias(normalized: &str) -> bool {
     matches!(normalized, "atk 8k mouse" | "atk mouse 8k" | "atk f1 pro" | "atk mouse 8k dongle")
 }
 
+/// Port of legacy `Batteries.LogitechModelName`: strip vendor/suffix noise, keep SUPERSTRIKE and
+/// SUPERLIGHT as distinct models (never map one SKU onto the other).
+fn logitech_model_name(name: &str) -> String {
+    let mut words: Vec<String> = name
+        .split_whitespace()
+        .map(|w| w.to_ascii_uppercase())
+        .collect();
+    if words.first().is_some_and(|w| w == "LOGITECH") {
+        words.remove(0);
+    }
+    if let Some(last) = words.last() {
+        if matches!(last.as_str(), "MOUSE" | "KEYBOARD" | "HEADSET") {
+            words.pop();
+            while words
+                .last()
+                .is_some_and(|w| matches!(w.as_str(), "GAMING" | "WIRELESS" | "MECHANICAL"))
+            {
+                words.pop();
+            }
+        }
+    }
+    for w in &mut words {
+        if w == "LS" {
+            *w = "LIGHTSPEED".into();
+        }
+    }
+    let model = words.join(" ");
+    match model.as_str() {
+        "X2 SUPERSTRIKE" | "PRO X 2 SUPERSTRIKE" | "PRO X2 SUPERSTRIIKE" => "PRO X2 SUPERSTRIKE".into(),
+        "PRO X SUPERLIGHT 2 DEX" | "G PRO X SUPERLIGHT 2" | "G PRO X SUPERLIGHT 2 DEX" => {
+            "PRO X SUPERLIGHT 2".into()
+        }
+        other => other.to_owned(),
+    }
+}
+
+fn unit_id<'a>(key: &'a str) -> Option<&'a str> {
+    key.strip_prefix("logi:unit:")
+}
+
+fn logitech_foreign_path(d: &DeviceStatus) -> bool {
+    let key = d.key.to_ascii_lowercase();
+    let via = d.via.to_ascii_lowercase();
+    via.contains("g hub")
+        || key.contains("ghub")
+        || key.starts_with("bt:")
+        || via.contains("bluetooth")
+        || key.starts_with("legacy:")
+        || via.contains("hid++")
+        || key.starts_with("windows:")
+}
+
+fn is_superstrike_model(model: &str) -> bool {
+    model.contains("SUPERSTRIKE")
+}
+
+fn is_superlight2_model(model: &str) -> bool {
+    model.contains("SUPERLIGHT 2")
+}
+
+/// G HUB sometimes shortens Superlight 2 to "PRO X 2" (no SUPERSTRIKE). Never treat that short
+/// name as a Superstrike, and never equate Superstrike with Superlight.
+fn same_logitech_mouse_model(first_name: &str, second_name: &str) -> bool {
+    let a = logitech_model_name(first_name);
+    let b = logitech_model_name(second_name);
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if (is_superstrike_model(&a) && is_superlight2_model(&b)) || (is_superlight2_model(&a) && is_superstrike_model(&b)) {
+        return false;
+    }
+    if a == b {
+        return true;
+    }
+    let short = |m: &str| m == "PRO X 2" || m == "PRO X2";
+    (short(&a) && is_superlight2_model(&b)) || (short(&b) && is_superlight2_model(&a))
+}
+
+/// Same physical Logitech instance across G HUB / HID++ / BT — by unit id or same model on a
+/// foreign+native dual path. Distinct unit ids stay distinct.
+fn same_logitech_instance(first: &DeviceStatus, second: &DeviceStatus) -> bool {
+    if first.kind != DeviceKind::Mouse || second.kind != DeviceKind::Mouse {
+        return false;
+    }
+    match (unit_id(&first.key), unit_id(&second.key)) {
+        (Some(u), Some(v)) => return u == v,
+        (Some(_), None) | (None, Some(_)) => {
+            if !same_logitech_mouse_model(&first.name, &second.name) {
+                return false;
+            }
+            // Ghost row for the same unit: foreign engine + native unit-keyed reading.
+            return logitech_foreign_path(first) != logitech_foreign_path(second)
+                || logitech_foreign_path(first) && logitech_foreign_path(second);
+        }
+        (None, None) => {
+            if !same_logitech_mouse_model(&first.name, &second.name) {
+                return false;
+            }
+            // Dual-path leftovers without a unit id yet (G HUB vs compat vs BT).
+            logitech_foreign_path(first) || logitech_foreign_path(second)
+        }
+    }
+}
+
 fn normalize(name: &str) -> String {
     let name = name.to_ascii_lowercase();
     let name = name.strip_prefix("logitech ").unwrap_or(&name);
     let name = name.strip_prefix("steelseries ").unwrap_or(name);
     let name = name.strip_suffix(" wireless gaming mouse").unwrap_or(name);
+    let name = name.strip_suffix(" wireless mouse").unwrap_or(name);
+    let name = name.strip_suffix(" gaming mouse").unwrap_or(name);
     let name = name.strip_suffix(" gaming headset").unwrap_or(name);
     let name = name.strip_suffix(" nearlink").unwrap_or(name);
     let name = name.strip_suffix(" dongle").unwrap_or(name).trim();
@@ -127,7 +233,12 @@ fn normalize(name: &str) -> String {
     }
     match name {
         "vxe r1 / nordicmouse" | "vxe dragonfly r1" => "vxe r1".into(),
-        "x2 superstrike" | "pro x 2 superstrike" | "pro x2 superstriike" => "pro x2 superstrike".into(),
+        "x2 superstrike" | "pro x 2 superstrike" | "pro x2 superstriike" | "pro x2 superstrike" => {
+            "pro x2 superstrike".into()
+        }
+        "pro x superlight 2" | "pro x superlight 2 dex" | "g pro x superlight 2" | "g pro x superlight 2 dex" => {
+            "pro x superlight 2".into()
+        }
         "ultimate 2 wireless" | "8bitdo ultimate 2 wireless for pc" => "8bitdo ultimate 2 wireless".into(),
         "g735 lightspeed" => "g735".into(),
         "arctis nova 4" | "arctis nova 4x" => "arctis nova 4".into(),
@@ -143,7 +254,10 @@ pub fn same_physical_device(first: &DeviceStatus, second: &DeviceStatus) -> bool
     if first.kind != second.kind {
         return false;
     }
-    normalize(&first.name) == normalize(&second.name)
+    if normalize(&first.name) == normalize(&second.name) {
+        return true;
+    }
+    same_logitech_instance(first, second)
 }
 
 /// True when two readings are the same physical device (any keys / engines).
@@ -164,6 +278,9 @@ pub fn canonical_device_key(key: &str, name: &str) -> String {
     if n == "arctis nova 4" {
         return "steelseries:12F2".into();
     }
+    if key.starts_with("logi:") {
+        return key.to_owned();
+    }
     canonical_pref_key(key)
 }
 
@@ -171,7 +288,8 @@ fn prefer(existing: &DeviceStatus, incoming: &DeviceStatus) -> bool {
     let score = |d: &DeviceStatus| {
         (if d.connected && !d.asleep { 4 } else { 0 })
             + (if d.charging { 2 } else { 0 })
-            + (if d.via == "USB cable" || d.via == "USB HID" { 1 } else { 0 })
+            + (if d.key.starts_with("logi:unit:") { 2 } else { 0 })
+            + (if d.via == "USB cable" || d.via == "USB HID" || d.via == "Logitech receiver" { 1 } else { 0 })
     };
     score(incoming) > score(existing)
 }
@@ -193,11 +311,21 @@ pub fn collapse_duplicates(readings: &mut Vec<DeviceStatus>) {
         if let Some(j) = (0..i).find(|&j| same_physical_device(&readings[j], &readings[i])) {
             if prefer(&readings[j], &readings[i]) {
                 let hw = readings[j].hw.or(readings[i].hw);
-                let key = readings[j].key.clone();
-                let name = readings[j].name.clone();
+                let key = if readings[i].key.starts_with("logi:unit:") {
+                    readings[i].key.clone()
+                } else {
+                    readings[j].key.clone()
+                };
+                // Keep incoming display name — never rewrite SUPERSTRIKE ↔ Superlight SKUs.
+                let name = readings[i].name.clone();
                 readings[j] = DeviceStatus { key, name, hw, ..readings[i].clone() };
-            } else if readings[j].hw.is_none() {
-                readings[j].hw = readings[i].hw;
+            } else {
+                if readings[j].hw.is_none() {
+                    readings[j].hw = readings[i].hw;
+                }
+                if readings[i].key.starts_with("logi:unit:") && !readings[j].key.starts_with("logi:unit:") {
+                    readings[j].key = readings[i].key.clone();
+                }
             }
             readings.remove(i);
         } else {
@@ -208,15 +336,25 @@ pub fn collapse_duplicates(readings: &mut Vec<DeviceStatus>) {
 
 fn merge(native: &mut Vec<DeviceStatus>, legacy: Vec<DeviceStatus>) {
     for reading in legacy {
-        let name = normalize(&reading.name);
-        let mut matches = native.iter_mut().filter(|item| item.key == reading.key
-            || (item.kind == reading.kind && normalize(&item.name) == name));
+        let mut matches = native.iter_mut().filter(|item| same_physical_device(item, &reading));
         match (matches.next(), matches.next()) {
             (Some(existing), None) => {
                 if !existing.connected || existing.asleep || existing.percent < 0 || reading.via == "G HUB" {
-                    let hw = existing.hw;
+                    let hw = existing.hw.or(reading.hw);
                     let key = existing.key.clone();
-                    *existing = DeviceStatus { key, hw, ..reading };
+                    // Keep native model name when G HUB only supplies a short alias.
+                    let name = if same_logitech_mouse_model(&existing.name, &reading.name)
+                        && is_superlight2_model(&logitech_model_name(&existing.name))
+                    {
+                        existing.name.clone()
+                    } else if reading.via == "G HUB" {
+                        reading.name.clone()
+                    } else {
+                        existing.name.clone()
+                    };
+                    *existing = DeviceStatus { key, hw, name, ..reading };
+                } else if existing.hw.is_none() {
+                    existing.hw = reading.hw;
                 }
             }
             (None, _) => native.push(reading),
@@ -324,5 +462,134 @@ mod tests {
         assert_eq!(legacy_key("mouse", "ATK Mouse 8K"), "compx:373b:101b");
         assert_eq!(normalize("ATK F1 PRO"), "atk f1 pro");
         assert_eq!(normalize("ATK 8K mouse"), "atk f1 pro");
+    }
+
+    #[test]
+    fn itsadmiral_superlight2_ghub_and_bt_collapse_without_touching_superstrike_sku() {
+        // Physical Superlight 2: G HUB short "PRO X 2" + BT product string share one instance.
+        let mut readings = vec![
+            DeviceStatus {
+                key: "logi:unit:AABBCCDD".into(),
+                name: "Logitech PRO X SUPERLIGHT 2".into(),
+                kind: DeviceKind::Mouse,
+                percent: 87,
+                via: "Logitech receiver".into(),
+                hw: Some((0x046D, 0xC54D)),
+                connected: true,
+                ..Default::default()
+            },
+            DeviceStatus {
+                key: "legacy:ghub:path".into(),
+                name: "Logitech PRO X 2".into(),
+                kind: DeviceKind::Mouse,
+                percent: 87,
+                via: "G HUB".into(),
+                connected: true,
+                ..Default::default()
+            },
+            DeviceStatus {
+                key: "bt:container".into(),
+                name: "PRO X SUPERLIGHT 2 Wireless Mouse".into(),
+                kind: DeviceKind::Mouse,
+                percent: 87,
+                via: "Windows Bluetooth".into(),
+                connected: true,
+                ..Default::default()
+            },
+        ];
+        assert!(same_physical_device(&readings[0], &readings[1]));
+        assert!(same_physical_device(&readings[0], &readings[2]));
+        collapse_duplicates(&mut readings);
+        assert_eq!(readings.len(), 1);
+        assert_eq!(readings[0].key, "logi:unit:AABBCCDD");
+        assert!(readings[0].name.to_ascii_lowercase().contains("superlight"));
+        assert!(!readings[0].name.to_ascii_lowercase().contains("superstrike"));
+        assert_eq!(logitech_model_name("PRO X 2 SUPERSTRIKE Wireless Gaming Mouse"), "PRO X2 SUPERSTRIKE");
+        assert_eq!(logitech_model_name("PRO X SUPERLIGHT 2 Wireless Mouse"), "PRO X SUPERLIGHT 2");
+        assert!(!same_logitech_mouse_model(
+            "Logitech PRO X2 SUPERSTRIKE",
+            "PRO X SUPERLIGHT 2 Wireless Mouse"
+        ));
+    }
+
+    #[test]
+    fn lone_superstrike_keeps_superstrike_name() {
+        let mut readings = vec![DeviceStatus {
+            key: "logi:unit:SS001".into(),
+            name: "Logitech PRO X2 SUPERSTRIKE".into(),
+            kind: DeviceKind::Mouse,
+            percent: 53,
+            via: "Logitech receiver".into(),
+            hw: Some((0x046D, 0xC54D)),
+            connected: true,
+            ..Default::default()
+        }];
+        let ghub = DeviceStatus {
+            key: "legacy:ghub:superstrike".into(),
+            name: "PRO X 2 SUPERSTRIKE Wireless Gaming Mouse".into(),
+            kind: DeviceKind::Mouse,
+            percent: 53,
+            via: "G HUB".into(),
+            connected: true,
+            ..Default::default()
+        };
+        assert!(same_physical_device(&readings[0], &ghub));
+        readings.push(ghub);
+        collapse_duplicates(&mut readings);
+        assert_eq!(readings.len(), 1);
+        assert!(readings[0].name.to_ascii_uppercase().contains("SUPERSTRIKE"));
+        assert!(!readings[0].name.to_ascii_lowercase().contains("superlight"));
+    }
+
+    #[test]
+    fn superstrike_and_superlight_with_distinct_unit_ids_stay_separate() {
+        let mut readings = vec![
+            DeviceStatus {
+                key: "logi:unit:AAAA1111".into(),
+                name: "Logitech PRO X2 SUPERSTRIKE".into(),
+                kind: DeviceKind::Mouse,
+                percent: 87,
+                via: "Logitech receiver".into(),
+                hw: Some((0x046D, 0xC54D)),
+                ..Default::default()
+            },
+            DeviceStatus {
+                key: "logi:unit:BBBB2222".into(),
+                name: "PRO X SUPERLIGHT 2 Wireless Mouse".into(),
+                kind: DeviceKind::Mouse,
+                percent: 87,
+                via: "Logitech receiver".into(),
+                hw: Some((0x046D, 0xC54D)),
+                ..Default::default()
+            },
+        ];
+        assert!(!same_physical_device(&readings[0], &readings[1]));
+        collapse_duplicates(&mut readings);
+        assert_eq!(readings.len(), 2);
+    }
+
+    #[test]
+    fn prox2_headset_is_not_collapsed_into_mouse() {
+        let mut readings = vec![
+            DeviceStatus {
+                key: "logi:unit:MOUSE01".into(),
+                name: "Logitech PRO X2 SUPERSTRIKE".into(),
+                kind: DeviceKind::Mouse,
+                percent: 87,
+                via: "Logitech receiver".into(),
+                ..Default::default()
+            },
+            DeviceStatus {
+                key: "centurion:0af7".into(),
+                name: "Logitech G PRO X 2 LIGHTSPEED".into(),
+                kind: DeviceKind::Headset,
+                percent: 87,
+                via: "USB HID".into(),
+                ..Default::default()
+            },
+        ];
+        assert!(!same_physical_device(&readings[0], &readings[1]));
+        collapse_duplicates(&mut readings);
+        assert_eq!(readings.len(), 2);
     }
 }
