@@ -21,8 +21,8 @@ Light mode, strip contrast that follows the taskbar, device fixes, and brand pol
 ## Verification
 
 - Microsoft Defender: custom file scan (ScanType 3) after SignatureUpdate — **no threats found** in the final `WirelessBattery-Setup.exe` or portable `WirelessBattery.exe`.
-- **Wireless Battery - Setup:** [VirusTotal report](https://www.virustotal.com/gui/file/SETUP_SHA256_PLACEHOLDER)
-- **Wireless Battery - Portable:** [VirusTotal report](https://www.virustotal.com/gui/file/PORTABLE_SHA256_PLACEHOLDER)
+- **Wireless Battery - Setup:** VirusTotal report link filled after the final scan.
+- **Wireless Battery - Portable:** VirusTotal report link filled after the final scan.
 - Exact SHA-256 values are included in `SHA256.txt`.
 
-The installer is not yet code-signed. Microsoft Defender reports the files clean, but SmartScreen may still show an unknown-publisher warning until signing and reputation are established. VirusTotal hash links above are the permanent report URLs for these exact builds.
+The installer is not yet code-signed. Microsoft Defender reports the files clean, but SmartScreen may still show an unknown-publisher warning until signing and reputation are established.

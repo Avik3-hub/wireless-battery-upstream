@@ -244,6 +244,20 @@ Please don't hesitate to write to us again—if anything comes up, we're only a 
 
 ---
 
+## DRAFT — itsadmiral (Logitech multi-mouse duplicates) — NEED CAPTURE
+
+Dear itsadmiral,
+
+Thank you for sharing the report and helping us improve the application. Your feedback helps us make device support more dependable.
+
+Duplicate PRO X2 / SUPERSTRIKE / Superlight tray lines on one Logitech receiver are **not** fixed in 2.1.2 yet (only ATK F1 PRO dongle/cable collapse shipped). We will not invent a merge without a hardware report.
+
+Please send **Copy device report** (tray → Copy device report) while the receiver is connected and each mouse is powered on (and again if charging differs). Note which % G HUB shows for each mouse next to the paste.
+
+Please don't hesitate to write to us again—if anything comes up, we're only a message away. Have fun!
+
+---
+
 ## Snapshot (audit 2026-12-01 — none of the open GH drafts are posted yet)
 
 | Who | Status | When to post |
