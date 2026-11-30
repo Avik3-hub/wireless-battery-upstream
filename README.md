@@ -19,19 +19,9 @@ Battery levels of your wireless headset, mouse, keyboard and controller, right o
 - **Wireless Battery - Setup:** [VirusTotal report](https://www.virustotal.com/gui/file/d681cf7cfea7a652732303ef761d633534f2f6a0093eedd13ab66bec60b6b9fe)
 - **Wireless Battery - Portable:** [VirusTotal report](https://www.virustotal.com/gui/file/f141e325341a564886181aa5ae37a485c9aee2582d2f4ae07dc27a8f8da9fd6b)
 
-## What's new in 2.1.0
+Latest changes: [v2.1.0 release notes](https://github.com/cngksy/wireless-battery/releases/tag/v2.1.0)
 
-- Brand-new dark flyout: Inter, SVG icons, soft shadows, pin, four-tier battery glyphs, drag-and-drop reorder.
-- Per-monitor Show widget (Display N → Left / Right / Off); Day/Week/Month history with time-left analysis.
-- Hide/rename devices, guided setup, toasts, themed dialogs; 2K/4K DPI toned down vs prior aggressive scale.
-- Device paths: G930 dongle, G435, Keychron Link, Claws/BLE GATT polish.
-
-[Read the full release notes](https://github.com/cngksy/wireless-battery/releases/tag/v2.1.0)
-
-The installer upgrades the existing Wireless Battery installation for your user account; it does not install a second application. It needs no administrator rights and adds a Start menu shortcut and an uninstaller. For portable use, extract the ZIP and run `WirelessBattery.exe`.
-Before installing or updating, any running copy of Wireless Battery is closed automatically and safely; there is no need to choose Exit from the tray menu first.
-
-## What’s in the app (for first-time users)
+## What’s in the app
 
 Wireless Battery is a small tray app: it reads the battery level of your wireless headset, mouse, keyboard, and controller and keeps that info next to the Windows clock — without opening G HUB, SteelSeries GG, or another vendor window every time.
 
@@ -52,6 +42,8 @@ Wireless Battery is a small tray app: it reads the battery level of your wireles
 ![Battery history chart with Day / Week / Month](docs/history.png)
 
 **Add or fix a device.** **Add wireless device** runs a short guided setup for unsupported hardware. **Copy device report** (while charging and not charging) helps us add new models. Hide a device with the eye anytime — preferences stay on your PC.
+
+Setup needs no administrator rights (Start menu + uninstaller). Portable: extract the ZIP and run `WirelessBattery.exe`. Updating closes any running copy automatically.
 
 ## Usage
 
