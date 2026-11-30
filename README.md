@@ -33,9 +33,9 @@ Wireless Battery is a small tray app: it reads the battery level of your wireles
 
 ![Wireless Battery flyout with devices, battery glyphs, and footer actions](docs/flyout.png)
 
-**Settings & placement.** From **Settings** you can put the strip on **Display N → Left / Right / Off**, toggle the taskbar strip, Start with Windows, low-battery threshold, copy a device report, and check for updates. Cascades open inward so nothing spills off the active screen.
+**Settings & placement.** From **Settings** you can put the strip on **Display N → Left / Right / Off**, toggle the taskbar strip, Start with Windows, low-battery threshold, copy a device report, and check for updates. Cascades open inward (strip on the left → menus open right) so nothing spills off the active screen.
 
-![Settings cascade with per-monitor Left / Right / Off placement](docs/settings.png)
+![Flyout on the left with Settings and Display Left / Right / Off placement](docs/settings.png)
 
 **Battery history.** Click a device row to open Day / Week / Month charts, current %, and drain trend (for example “−11% in the last 24 hours”). Switch devices from the dropdown.
 
@@ -132,7 +132,7 @@ The EXE is built locally and is not digitally signed, so no antivirus can be gua
 
 ## Source code and building
 
-The complete corresponding source code is in this repository; every release also has a "Source code" archive. The main application is built with Rust and the x64 MSVC toolchain. The compatibility helper is built from the released 1.5.5 C# readers. The logo and icon sources are in the `assets` folder.
+The complete corresponding source code is in this repository; every release also has a "Source code" archive. The main application lives in `rust/` (Rust + x64 MSVC). The `legacy/` folder holds the old C# 1.x app and the compatibility readers used by `rust/build-compat.ps1`. The logo and icon sources are in the `assets` folder.
 
     cd rust
     cargo test --locked
