@@ -1,4 +1,4 @@
-# Wireless Battery 2.0.2
+# Wireless Battery 2.1.0
 
 Battery levels of your wireless headset, mouse, keyboard and controller, right on the Windows 10/11 taskbar.
 
@@ -16,53 +16,54 @@ Battery levels of your wireless headset, mouse, keyboard and controller, right o
 
 **Download:** https://github.com/cngksy/wireless-battery/releases/latest — `WirelessBattery-Setup.exe` (recommended) or `WirelessBattery-portable.zip`. No GitHub account needed.
 
-- **Wireless Battery - Setup:** [VirusTotal report](https://www.virustotal.com/gui/file/b59736417dd4babe452fc4002944ea2c14971d5b49d751274f08fe79a190fd28)
-- **Wireless Battery - Portable:** [VirusTotal report](https://www.virustotal.com/gui/file/e2f9a60f90e4dccb37451ca295bbfd72877d1e07c9813afedc4b1b86ab538064)
+- **Wireless Battery - Setup:** [VirusTotal report](https://www.virustotal.com/gui/file/d681cf7cfea7a652732303ef761d633534f2f6a0093eedd13ab66bec60b6b9fe)
+- **Wireless Battery - Portable:** [VirusTotal report](https://www.virustotal.com/gui/file/f141e325341a564886181aa5ae37a485c9aee2582d2f4ae07dc27a8f8da9fd6b)
 
-## What's new in 2.0.2
+## What's new in 2.1.0
 
-- Dark flyout polish: larger centered UI, clear battery %, estimated remaining hours, Day/Week/Month sparklines.
-- Settings and monitor menus as side cascades; Display labels match Windows Identify; menus stay on-monitor.
-- Tray NotifyIcon stays when **Show on taskbar** is off; **Start with Windows** defaults to On for new installs.
-- Continues the 2.0.x story: dual-path ATK merge, Nova 4 + MageGee, language follows Windows.
+- Brand-new dark flyout: Inter, SVG icons, soft shadows, pin, four-tier battery glyphs, drag-and-drop reorder.
+- Per-monitor Show widget (Display N → Left / Right / Off); Day/Week/Month history with time-left analysis.
+- Hide/rename devices, guided setup, toasts, themed dialogs; 2K/4K DPI toned down vs prior aggressive scale.
+- Device paths: G930 dongle, G435, Keychron Link, Claws/BLE GATT polish.
 
-[Read the full release notes](https://github.com/cngksy/wireless-battery/releases/tag/v2.0.2)
+[Read the full release notes](https://github.com/cngksy/wireless-battery/releases/tag/v2.1.0)
 
 The installer upgrades the existing Wireless Battery installation for your user account; it does not install a second application. It needs no administrator rights and adds a Start menu shortcut and an uninstaller. For portable use, extract the ZIP and run `WirelessBattery.exe`.
 Before installing or updating, any running copy of Wireless Battery is closed automatically and safely; there is no need to choose Exit from the tray menu first.
 
-## How it works
+## What’s in the app (for first-time users)
 
-**Battery indicator on the taskbar.** Battery levels of wireless devices such as headsets, mice and keyboards appear next to the clock, just left of the system icons. A charging device is shown in green with a ⚡ mark. Discharging batteries at 25% or lower turn red.
+Wireless Battery is a small tray app: it reads the battery level of your wireless headset, mouse, keyboard, and controller and keeps that info next to the Windows clock — without opening G HUB, SteelSeries GG, or another vendor window every time.
 
-![Headset, mouse and keyboard battery levels on the taskbar](docs/taskbar.png)
+**Taskbar strip.** Levels appear as compact icons with percentages on the taskbar (left or right per monitor — your choice). Charging shows a bolt; low levels turn coral/red.
 
-**Device details.** Hold the pointer over a device for 1.2 seconds to see its name, battery level, time of the last reading and where the data comes from (G HUB, SteelSeries GG, Bluetooth, etc.).
+![Battery levels on the Windows taskbar](docs/taskbar-strip.png)
 
-![Details shown when hovering over a device](docs/hover.png)
+**Dark flyout.** Left- or right-click the strip (or tray icon) to open the main panel: each device shows status, estimated time left when history is strong enough, rename (pencil), show/hide (eye), and a four-step battery glyph. Drag a row to reorder — the strip follows that order. Pin keeps the flyout open; outside click closes it.
 
-**Right-click menu.** Right-click the battery indicator to open the menu. From there you can show or hide each device, turn the indicator off, and manage starting with Windows and update checks. When **Show on the taskbar** is off, a system tray (notification area) icon stays visible so you can open the flyout or menu without relaunching.
+![Wireless Battery flyout with devices, battery glyphs, and footer actions](docs/flyout.png)
 
-![Right-click menu](docs/menu.png)
+**Settings & placement.** From **Settings** you can put the strip on **Display N → Left / Right / Off**, toggle the taskbar strip, Start with Windows, low-battery threshold, copy a device report, and check for updates. Cascades open inward so nothing spills off the active screen.
+
+![Settings cascade with per-monitor Left / Right / Off placement](docs/settings.png)
+
+**Battery history.** Click a device row to open Day / Week / Month charts, current %, and drain trend (for example “−11% in the last 24 hours”). Switch devices from the dropdown.
+
+![Battery history chart with Day / Week / Month](docs/history.png)
+
+**Add or fix a device.** **Add wireless device** runs a short guided setup for unsupported hardware. **Copy device report** (while charging and not charging) helps us add new models. Hide a device with the eye anytime — preferences stay on your PC.
 
 ## Usage
 
-- Supported devices that report a battery level are detected automatically. The indicator appears on every monitor with a taskbar by default. Use **Show on display** in the right-click menu to toggle individual displays or return to **All displays**. A selected monitor keeps its check mark when unplugged and shows the indicator again when it reconnects and its Windows taskbar is available.
-- Hovering over a device shows only that device's name, battery level and last reading.
-- Hold the left mouse button on a device, drag it to a new position, and release to save the taskbar order.
-- Click a device in the right-click menu to show or hide it; the check mark shows its visibility. Choices are saved locally.
-- If your device does not show up, choose **Copy device report** in the menu. The IDs of connected USB devices are copied to the clipboard; paste the report wherever you want with Ctrl+V. No browser page is opened. The report contains no device paths, serial numbers or Bluetooth device names. It also listens for 10 seconds to the vendor channels of devices that are not supported yet and includes what they send; nothing is sent to any device. For a headset, one report while charging and one while not charging helps the most.
-- The app checks GitHub for the latest version 30 seconds after starting and every 6 hours after that. When a new version is out, it shows one notification. Clicking **Check for updates**, **New version: … — Install**, or the update notification downloads the official installer, checks its SHA-256 against the release checksums, and installs it in the background. The app closes during installation, restarts, and confirms the new version with an "Updated successfully" notification. Versions older than 1.4.7 need one final manual update to enable this flow.
-- Opening the menu silently refreshes update availability when the last successful check was over five minutes ago.
-- When already up to date, the result appears in the update menu item. Wireless Battery displays update and low-battery notifications in a small pop-up.
-- "Start with Windows" manages the startup entry for your user account; clicking it again removes the check mark and the entry.
+- Supported devices that report a battery level are detected automatically. Use **Show widget on** → each display’s **Left / Right / Off** to place the strip; **Show on the taskbar** can hide the strip while the tray icon remains.
+- Drag a device row in the flyout to reorder; the taskbar strip order matches.
+- Pencil renames a device; eye shows or hides it. Choices are saved locally.
+- If your device does not show up, use **Add wireless device** or **Copy device report** under Settings. Paste the report with Ctrl+V. No browser page is opened. The report contains no device paths, serial numbers or Bluetooth device names. For a headset, one report while charging and one while not charging helps the most.
+- The app checks GitHub for the latest version 30 seconds after starting and every 6 hours after that. When a new version is out, it shows one notification. **Check for updates** can install the official build after a SHA-256 check. Info such as “already up to date” appears as a toast.
+- **Start with Windows** manages the startup entry for your user account (defaults to On for new installs).
 - The app includes English plus 21 localization packs and follows the Windows display language automatically.
-- While the right-click menu is open, a left or right click on the indicator closes it.
-- Device details appear after the pointer rests on the indicator for 1.2 seconds, and never while the menu is open.
-- Battery levels refresh automatically every 60 seconds. Taskbar and monitor changes are tracked separately.
-- After plugging in a new device, use **Refresh now** to scan right away.
-- If Windows reports a system battery, enable **PC battery** from the device list to show it on the taskbar.
-- Disconnected devices keep their last reported battery level in gray, including after an app restart. To hide a device, uncheck it in the menu. Low battery alerts use current readings.
+- Battery levels refresh automatically every 60 seconds; USB plug/unplug also triggers a refresh. Use **Refresh devices** to scan right away.
+- Disconnected devices keep their last reported level (and stay visible unless you hide them). Low-battery alerts use current readings.
 
 <a name="supported-devices"></a>
 
