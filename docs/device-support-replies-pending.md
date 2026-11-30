@@ -176,7 +176,7 @@ Dear u/NagiSage,
 
 Thank you for sharing the report and helping us improve the application. Your feedback helps us make device support more dependable.
 
-Sorry the Trojan warning scared you off. Wireless Battery is open source; each GitHub release links Microsoft Defender results and VirusTotal reports for the exact Setup and Portable hashes in `SHA256.txt`. False positives on new unsigned builds happen; please use the VirusTotal links on the latest release rather than a random AV popup alone. If you reinstall and devices are still missing, send a **Copy device report** and we will dig in.
+Sorry the Trojan warning scared you off. Wireless Battery is open source; each GitHub release publishes Microsoft Defender results and the exact Setup/Portable SHA-256 values in `SHA256.txt` (VirusTotal links are added as soon as the maintainer uploads those exact files). False positives on new unsigned builds happen; please trust the release SHA-256 / VT reports rather than a random AV popup alone. If you reinstall and devices are still missing, send a **Copy device report** and we will dig in.
 
 Please don't hesitate to write to us again—if anything comes up, we're only a message away. Have fun!
 
@@ -328,22 +328,24 @@ Please don't hesitate to write to us again—if anything comes up, we're only a 
 
 ---
 
-## Snapshot (audit 2026-12-01 — none of the open GH drafts are posted yet)
+## Snapshot (audit 2026-12-01 — v2.1.2 published)
 
 | Who | Status | When to post |
 |-----|--------|--------------|
-| #20 G435 | fixed in code (2.1.2 local) | **after release** |
-| #19 Barracuda | fixed in code | **after release** |
-| #21 ATK F1 PRO | fixed in code | **after release** |
-| itsadmiral Superlight 2 aliases + Exit | fixed in code | **after release** |
-| MelodicMycologist strip auto | fixed in code | **after release** |
-| #18 AULA | need hub closed@80 + open@real % | **post now** |
-| #22 Baseus GH02 | need Copy device report | **post now** |
-| Reddit Orbital (+ Refresh keep-open note) | need capture; refresh fixed next release | **post now** |
-| Reddit Vaxee E1 / Keychron | need capture (E1 follow-up missing) | **post now** |
-| Reddit H510 / M913 | need capture / verify | **post now** |
-| #14 Aerox | fix already in 2.1.0+; nudge verify | **post now** |
-| Mrtenbelovv Link | need report | **post now**; G435 half after release |
+| #20 G435 | **posted** on GitHub after v2.1.2 | done |
+| #19 Barracuda | **posted** on GitHub after v2.1.2 | done |
+| #21 ATK F1 PRO | **posted** on GitHub after v2.1.2 | done |
+| #18 AULA | **posted** need-data ask | done |
+| #22 Baseus GH02 | **posted** need-data ask | done |
+| #14 Aerox | **posted** verify nudge | done |
+| itsadmiral Superlight 2 aliases + Exit | fixed in 2.1.2 | **Reddit not posted** (browser logged out) — paste under comment `19teu1yddwywz` |
+| MelodicMycologist strip auto | fixed in 2.1.2 | **Reddit not posted** — paste under `19teyksmvpark` |
+| wasr_33 Refresh + Orbital + QK80 | refresh fixed; Orbital need data | **Reddit not posted** — paste under `19tfntogb7mpx` |
+| Own_Attorney8697 H510/King Ultra | need capture | **Reddit not posted** — paste under `19t916qtfh5mq` |
+| ServeNo3137 H510/M913 | verify / need data | **Reddit not posted** — paste under `19t9oa2tbh6f5` |
+| NagiSage Trojan/AV | reassurance | **Reddit not posted** — paste under `19t8nauq9klaa` |
+| Valuable-Ad5506 Vaxee/Keychron | need capture | **Reddit not posted** — paste under `19tf2m2g5r5j9` |
+| Mrtenbelovv DM | G435 fixed; Link need report | **DM not posted** (no Reddit login) |
 | Model O / DA V3 Reddit | already replied on thread | **do not re-post** |
 | Forum xFxem / furkangorur | already replied in Turkish | **do not re-post** |
 | #17 Nova4 etc. closed happy | done | — |
