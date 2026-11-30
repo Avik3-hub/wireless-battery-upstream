@@ -27,15 +27,15 @@ Wireless Battery is a small tray app: it reads the battery level of your wireles
 
 **Taskbar strip.** Levels appear as compact icons with percentages on the taskbar (left or right per monitor — your choice). Charging shows a bolt; low levels turn coral/red.
 
-![Battery levels on the Windows taskbar](docs/taskbar-strip.png)
+![Taskbar strip on the left with Settings and Display Left / Right / Off](docs/taskbar-strip.png)
 
 **Dark flyout.** Left- or right-click the strip (or tray icon) to open the main panel: each device shows status, estimated time left when history is strong enough, rename (pencil), show/hide (eye), and a four-step battery glyph. Drag a row to reorder — the strip follows that order. Pin keeps the flyout open; outside click closes it.
 
 ![Wireless Battery flyout with devices, battery glyphs, and footer actions](docs/flyout.png)
 
-**Settings & placement.** From **Settings** you can put the strip on **Display N → Left / Right / Off**, toggle the taskbar strip, Start with Windows, low-battery threshold, copy a device report, and check for updates. Cascades open inward (strip on the left → menus open right) so nothing spills off the active screen.
+**Settings & placement.** From **Settings** you can put the strip on **Display N → Left / Right / Off**, toggle the taskbar strip, Start with Windows, low-battery threshold, copy a device report, and check for updates. Cascades open inward (strip on the right → menus open left) so nothing spills off the active screen.
 
-![Flyout on the left with Settings and Display Left / Right / Off placement](docs/settings.png)
+![Flyout with Settings cascading left for a right-side strip](docs/settings.png)
 
 **Battery history.** Click a device row to open Day / Week / Month charts, current %, and drain trend (for example “−11% in the last 24 hours”). Switch devices from the dropdown.
 
