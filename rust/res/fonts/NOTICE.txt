@@ -1,0 +1,11 @@
+Bundled UI fonts (process-private via AddFontMemResourceEx — users do not install these)
+
+1) Inter (Regular / SemiBold / Bold)
+   Copyright (c) 2016 The Inter Project Authors
+   License: SIL Open Font License 1.1 — see INTER-LICENSE.txt
+   Source: https://github.com/rsms/inter (v4.1)
+
+2) Font Awesome Free 6 Solid (glyph subset: fa-solid-subset.ttf)
+   Copyright (c) Fonticons, Inc.
+   Icons: CC BY 4.0; Fonts: SIL OFL 1.1; Code: MIT — see FONT-AWESOME-LICENSE.txt
+   Source: @fortawesome/fontawesome-free 6.7.2 (solid webfont, subsetted)

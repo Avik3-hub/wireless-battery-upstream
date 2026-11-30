@@ -14,6 +14,19 @@
 //!   A4 is the KC_GET_BATTERY command of ldkv/qmk_firmware#1. Keychron's stock keyboard firmware
 //!   reports its battery only over Bluetooth and never answers A4 through the receiver; then the
 //!   query times out and A4 is not asked again for KB_RETRY_AFTER (nothing is shown for it).
+//!
+//! Reddit device report (Wireless Battery 1.5.5, Keychron Link 3434:D030):
+//!   008C:0001 in=33 out=33 feature=1001
+//!   FF60:0061 in=33 out=33 feature=0
+//!   Listen-only on FF60 for 10 s: 0 reports — expected for stock firmware (no passive battery
+//!   frames). Best-effort probe still sends B2 / A4 and also listens briefly for push A4 reports
+//!   from patched HE firmware. Do not invent a %.
+//!
+//! ## Still needs a guided setup capture
+//! If Keychron Launcher (or another official tool) shows a keyboard battery % over this same
+//! 2.4 GHz Link while stock firmware is installed, capture that HID traffic (008C feature writes
+//! and/or FF60 frames) and share it — that would be the missing stock-firmware path. Until then:
+//! Bluetooth (Windows battery) or community A4-push firmware are the known working options.
 #![allow(clippy::doc_overindented_list_items)]
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -32,6 +45,8 @@ const CMD_SLOTS: u8 = 0xB2;
 const CMD_BATTERY: u8 = 0xA4;
 /// Stock keyboard firmware never answers A4; don't spend a timeout on it every poll.
 const KB_RETRY_AFTER: Duration = Duration::from_secs(30 * 60);
+/// Brief listen for push A4 reports (patched HE firmware) before querying.
+const PUSH_LISTEN_MS: u64 = 350;
 
 #[derive(Debug, PartialEq)]
 pub struct MouseReading {
@@ -111,8 +126,28 @@ fn raw_query(d: &HidDev, cmd: u8, timeout_ms: u64) -> Option<Vec<u8>> {
     None
 }
 
+/// Patched HE firmware pushes A4 on its own; stock firmware is silent (listen-only = 0 reports).
+fn listen_push_battery(d: &HidDev, wait_ms: u64) -> Option<KeyboardReading> {
+    let end = Deadline::in_ms(wait_ms);
+    while !end.passed() {
+        let Some(r) = d.read(end.left_ms()) else { continue };
+        if let Some(b) = parse_keyboard(&r) {
+            return Some(b);
+        }
+    }
+    None
+}
+
 fn base(key: String, name: &str, kind: DeviceKind, pid: u16) -> DeviceStatus {
     DeviceStatus { key, name: name.into(), kind, via: "2.4 GHz receiver".into(), hw: Some((VID, pid)), grace_sec: 1800, ..Default::default() }
+}
+
+fn keyboard_name(pid: u16) -> &'static str {
+    match pid {
+        0x0A50..=0x0A58 => "Keychron K5 Max",
+        0x0E20..=0x0E2F => "Keychron K2 HE",
+        _ => "Keychron keyboard",
+    }
 }
 
 fn read_mouse(c: &HidColl) -> Option<MouseReading> {
@@ -138,9 +173,30 @@ struct KbState {
 static KB: Mutex<Option<KbState>> = Mutex::new(None);
 
 fn poll_keyboard(ctx: &mut PollContext, rpid: u16) {
-    let colls = ctx.find(VID, rpid, |c| c.page() == 0xFF60 && c.usage() == 0x0061 && c.out_len() as usize == RAW_LEN + 1);
-    let Some(d) = colls.iter().find_map(HidDev::open) else { return };
-    let Some(slots) = raw_query(&d, CMD_SLOTS, 300) else { return };
+    let colls = ctx.find(VID, rpid, |c| c.page() == 0xFF60 && c.usage() == 0x0061 && c.out_len() as usize == RAW_LEN + 1 && c.in_len() as usize == RAW_LEN + 1);
+    let Some(d) = colls.iter().find_map(|c| HidDev::open(c).or_else(|| HidDev::open_read_only(c))) else { return };
+
+    // Push-first: patched firmware may already be streaming A4 without a host write.
+    if let Some(b) = listen_push_battery(&d, PUSH_LISTEN_MS) {
+        let mut guard = KB.lock().unwrap_or_else(|e| e.into_inner());
+        let st = guard.get_or_insert_with(|| KbState { retry: HashMap::new(), answered: HashSet::new() });
+        // PID unknown from a bare push; keep a stable receiver-scoped key.
+        let kb = 0u16;
+        st.retry.remove(&kb);
+        st.answered.insert(kb);
+        drop(guard);
+        let s = DeviceStatus {
+            percent: b.percent as i32,
+            millivolts: b.millivolts,
+            charging: b.charging,
+            full: b.full,
+            ..base("keychron-kb:push".into(), "Keychron keyboard", DeviceKind::Keyboard, rpid)
+        };
+        ctx.add(s, VID, rpid);
+        return;
+    }
+
+    let Some(slots) = raw_query(&d, CMD_SLOTS, 300).or_else(|| raw_query(&d, CMD_SLOTS, 400)) else { return };
     let mut guard = KB.lock().unwrap_or_else(|e| e.into_inner());
     let st = guard.get_or_insert_with(|| KbState { retry: HashMap::new(), answered: HashSet::new() });
     let key = |pid: u16| format!("keychron-kb:{}", hex4(pid));
@@ -157,20 +213,25 @@ fn poll_keyboard(ctx: &mut PollContext, rpid: u16) {
         return;
     }
     // After the link has been idle the first request can be lost while it wakes up.
-    let Some(b) = raw_query(&d, CMD_BATTERY, 400).or_else(|| raw_query(&d, CMD_BATTERY, 400)).and_then(|r| parse_keyboard(&r)) else {
+    // Host→keyboard A4 is dropped by stock Link firmware; only patched boards answer.
+    let b = raw_query(&d, CMD_BATTERY, 400)
+        .or_else(|| raw_query(&d, CMD_BATTERY, 400))
+        .and_then(|r| parse_keyboard(&r))
+        // Some patched builds push shortly after any traffic wakes the link.
+        .or_else(|| listen_push_battery(&d, 500));
+    let Some(b) = b else {
         st.retry.insert(kb, Instant::now() + KB_RETRY_AFTER); // stock firmware
         return;
     };
     st.retry.remove(&kb);
     st.answered.insert(kb);
     drop(guard);
-    let name = if (0x0A50..=0x0A58).contains(&kb) { "Keychron K5 Max" } else { "Keychron keyboard" };
     let s = DeviceStatus {
         percent: b.percent as i32,
         millivolts: b.millivolts,
         charging: b.charging,
         full: b.full,
-        ..base(key(kb), name, DeviceKind::Keyboard, rpid)
+        ..base(key(kb), keyboard_name(kb), DeviceKind::Keyboard, rpid)
     };
     ctx.add(s, VID, rpid);
 }
@@ -180,7 +241,8 @@ pub fn poll(ctx: &mut PollContext) {
         if ctx.is_claimed(VID, rpid) {
             continue;
         }
-        let colls = ctx.find(VID, rpid, |c| c.page() == 0x008C && c.feat_len() >= 16);
+        // Mice: 008C feature=1001 on this user's Link report.
+        let colls = ctx.find(VID, rpid, |c| c.page() == 0x008C && c.usage() == 0x0001 && c.feat_len() >= 16);
         if let Some(m) = colls.iter().find_map(read_mouse) {
             let s = DeviceStatus {
                 percent: m.percent as i32,
@@ -240,5 +302,8 @@ mod tests {
         assert_eq!(parse_keyboard(&[0xA4, 100, 0x68, 0x10, 0x02]).map(|k| k.full), Some(true));
         assert_eq!(parse_keyboard(&[0xFF, 52, 0, 0, 0]), None); // VIA "unhandled"
         assert_eq!(parse_keyboard(&[0xA4, 120, 0, 0, 0]), None);
+        assert_eq!(keyboard_name(0x0A50), "Keychron K5 Max");
+        assert_eq!(keyboard_name(0x0E20), "Keychron K2 HE");
+        assert_eq!(keyboard_name(0x1234), "Keychron keyboard");
     }
 }

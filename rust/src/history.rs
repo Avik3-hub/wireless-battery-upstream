@@ -124,27 +124,26 @@ pub fn points_in_range(key: &str, range: Range) -> Vec<Point> {
 
 /// Short hover blurb for the flyout mini chart.
 pub fn sparkline_tip(key: &str) -> String {
-    use wireless_battery::i18n::tr;
+    use wireless_battery::i18n::{tr, trf};
     let points = sparkline_24h(key);
     if points.len() < 3 {
-        return tr("Not enough history yet");
+        return tr("Not enough readings yet");
     }
     let first = *points.first().unwrap_or(&0);
     let last = *points.last().unwrap_or(&0);
     let delta = last - first;
-    let change = if delta > 0 {
-        format!("+{delta}%")
-    } else if delta < 0 {
-        format!("{delta}%")
-    } else {
-        "0%".into()
-    };
+    let change = if delta > 0 { format!("+{delta}") } else { delta.to_string() };
     format!(
-        "{}\n{} → {}% ({})\n{}",
+        "{}\n{}\n{}",
         tr("Battery over last 24 hours"),
-        first,
-        last,
-        change,
+        trf(
+            "From {start}% to {end}% ({change}% difference)",
+            &[
+                ("start", &first.to_string()),
+                ("end", &last.to_string()),
+                ("change", &change),
+            ],
+        ),
         tr("Click for Day / Week / Month")
     )
 }

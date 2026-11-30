@@ -227,7 +227,7 @@ fn poll_adf(ctx: &mut PollContext) {
     };
     let base = DeviceStatus {
         key: "g435:0adf".into(),
-        name: "Logitech G435".into(),
+        name: "G435 Wireless Gaming Headset".into(),
         kind: DeviceKind::Headset,
         via: "2.4 GHz receiver".into(),
         hw: Some((VID, PID_ADF)),
@@ -266,14 +266,8 @@ fn bridge_report(len: usize, body: &[u8]) -> Option<Vec<u8>> {
     Some(report)
 }
 
-/// One bridge message on report 6, then the 06 5A / 06 FE acknowledgement from the input pipe.
-fn bridge_msg(d: &HidDev, body: &[u8]) -> bool {
-    let Some(out) = bridge_report(d.coll().out_len() as usize, body) else { return false };
-    d.flush();
-    if !d.write(&out) {
-        return false;
-    }
-    let end = Deadline::in_ms(900);
+fn bridge_ack(d: &HidDev, wait_ms: u64) -> bool {
+    let end = Deadline::in_ms(wait_ms);
     while !end.passed() {
         if let Some(r) = d.read(end.left_ms())
             && r.len() >= 2
@@ -284,6 +278,33 @@ fn bridge_msg(d: &HidDev, body: &[u8]) -> bool {
         }
     }
     false
+}
+
+/// One bridge message on report 6. Prefers the fast output-report path (deddroid PROTOCOL.md);
+/// falls back to a 64-byte feature report when WriteFile is refused (common on some Windows HID
+/// stacks for this Realtek collection: in=8 out=515 feature=64).
+fn bridge_msg(d: &HidDev, body: &[u8]) -> bool {
+    d.flush();
+    if let Some(out) = bridge_report(d.coll().out_len() as usize, body)
+        && d.write(&out)
+        && bridge_ack(d, 900)
+    {
+        return true;
+    }
+    let feat_len = d.coll().feat_len() as usize;
+    if feat_len < 3 + body.len() {
+        return false;
+    }
+    let Some(feat) = bridge_report(feat_len, body) else { return false };
+    if !d.set_feature(&feat) {
+        return false;
+    }
+    // Feature writes often omit the interrupt ACK; accept either an input ACK or a non-empty
+    // feature buffer (06 FF… means "empty", anything else means the bridge took the command).
+    if bridge_ack(d, 200) {
+        return true;
+    }
+    matches!(d.get_feature(0x06), Some(f) if f.len() > 1 && f[1] != 0xFF)
 }
 
 /// A "PA" command to the headset's radio chip, wrapped for the bridge.
@@ -327,9 +348,18 @@ fn find(f: &[u8], pat: &[u8]) -> Option<usize> {
 
 /// Millivolts from a GET_BATTERY reply, if it is a plausible Li-Po voltage.
 fn acb_parse_mv(f: &[u8]) -> Option<i32> {
-    find(f, &[0x07, 0x00, 0x06]).and_then(|i| {
+    // Full PA reply: … 07 00 06 <seq|80> 00 <mV LE> …
+    let from_pa = find(f, &[0x07, 0x00, 0x06]).and_then(|i| {
         let w = f.get(i..i + 8)?;
         (w[3] & 0x80 != 0 && w[4] == 0x00).then(|| w[5] as i32 | (w[6] as i32) << 8).filter(|mv| (2500..=4600).contains(mv))
+    });
+    if from_pa.is_some() {
+        return from_pa;
+    }
+    // Compact form seen on some Windows feature reads: 06 80 00 <mV LE>
+    find(f, &[0x06, 0x80, 0x00]).and_then(|i| {
+        let w = f.get(i..i + 5)?;
+        Some(w[3] as i32 | (w[4] as i32) << 8).filter(|mv| (2500..=4600).contains(mv))
     })
 }
 
@@ -392,8 +422,13 @@ fn acb_session(d: &HidDev) -> Option<Option<i32>> {
 /// Runs one bridge session and always leaves the bridge afterwards: while it is up, the dongle's
 /// audio is dead. If leaving fails, it is retried on a fresh handle - a stuck bridge would cost
 /// the user their audio until replug.
+fn acb_open(c: &HidColl) -> Option<HidDev> {
+    // Prefer read/write so interrupt ACKs work; feature-only still reaches SetFeature/GetFeature.
+    HidDev::open(c).or_else(|| HidDev::open_feature_only(c))
+}
+
 fn acb_read(c: &HidColl) -> Option<Option<i32>> {
-    let d = HidDev::open(c)?;
+    let d = acb_open(c)?;
     if !bridge_msg(&d, &ENTER) {
         dbg("enter: no ack");
         return None;
@@ -403,7 +438,7 @@ fn acb_read(c: &HidColl) -> Option<Option<i32>> {
         dbg("leave: no ack, retrying");
         for _ in 0..2 {
             crate::util::sleep_ms(150);
-            if let Some(d2) = HidDev::open(c)
+            if let Some(d2) = acb_open(c)
                 && bridge_msg(&d2, &LEAVE)
             {
                 break;
@@ -438,7 +473,11 @@ fn poll_acb(ctx: &mut PollContext) {
     if ctx.is_claimed(VID, PID_ACB) || crate::device::is_ignored(VID, PID_ACB) {
         return;
     }
-    let colls: Vec<HidColl> = crate::device::colls_of(VID, PID_ACB).into_iter().filter(|c| c.page() == 0xFFC0 && c.feat_len() >= 64).collect();
+    // Reddit report layout: FFC0:0001 in=8 out=515 feature=64 ("G435 Wireless Gaming Headset").
+    let colls: Vec<HidColl> = crate::device::colls_of(VID, PID_ACB)
+        .into_iter()
+        .filter(|c| c.page() == 0xFFC0 && c.usage() == 0x0001 && c.feat_len() >= 64)
+        .collect();
     if colls.is_empty() {
         *LAST_ACB.lock().unwrap_or_else(|e| e.into_inner()) = None;
         return;
@@ -478,7 +517,7 @@ fn poll_acb(ctx: &mut PollContext) {
     drop(guard);
     let base = DeviceStatus {
         key: "g435:0acb".into(),
-        name: "Logitech G435".into(),
+        name: "G435 Wireless Gaming Headset".into(),
         kind: DeviceKind::Headset,
         via: "2.4 GHz receiver".into(),
         hw: Some((VID, PID_ACB)),
@@ -564,6 +603,9 @@ mod tests {
         let real = [0x06u8, 0x50, 0x49, 0x01, 0xC3, 0xBC, 0xFB, 0x17, 0x02, 0x07, 0x00, 0x06, 0x84, 0x00, 0xD2, 0x0F, 0x00, 0x00];
         assert_eq!(acb_parse_mv(&real), Some(4050));
         assert_eq!(percent(4050), 85);
+        // Compact Windows feature payload (category | reply | ok | mV LE).
+        let compact = [0x06u8, 0x00, 0x06, 0x80, 0x00, 0x00, 0x0F, 0x00];
+        assert_eq!(acb_parse_mv(&compact), Some(3840));
         let status = [0x06u8, 0x50, 0x49, 0x0E, 0xC2, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0xE3, 0x01];
         let i = find(&status, &[0x02, 0x00, 0xE3]).unwrap();
         assert_eq!(status[i + 3], 1);

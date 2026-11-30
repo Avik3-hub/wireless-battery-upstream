@@ -1,34 +1,52 @@
 //! Detail battery-history window: Day / Week / Month filters and device picker.
 use std::cell::{Cell, RefCell};
 
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DWMNCRP_ENABLED, DWMNCRENDERINGPOLICY, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE,
+    DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE, DwmSetWindowAttribute,
+};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 
-use wireless_battery::device::DeviceStatus;
-use wireless_battery::i18n::tr;
+use wireless_battery::device::{DeviceKind, DeviceStatus};
+use wireless_battery::i18n::{tr, trf};
+use wireless_battery::icons::{self, Icon};
+use wireless_battery::ui_fonts;
 use wireless_battery::util::wide;
 
-use crate::{history, strip};
+use crate::{dpi, history, strip};
 use crate::history::{Point, Range};
 
 const CLASS: PCWSTR = w!("WirelessBatteryHistoryChart");
-/// ~25% larger than the original 440×300 popup.
-const WIDTH: i32 = 550;
-const HEIGHT: i32 = 375;
+/// ~25% larger than the original 440×300 popup; grows when device names need more room.
+const MIN_WIDTH: i32 = 550;
+const HEIGHT: i32 = 420;
 const TITLE_H: i32 = 40;
 const TAB_H: i32 = 32;
 const PAD: i32 = 14;
+const CORNER: i32 = 14;
+const BORDER: u32 = 0x00_3a_3a_3a;
+
+/// Charging green used by the taskbar strip / flyout.
+const CHARGING_RGB: [u8; 3] = [111, 224, 140];
+const MINT: [u8; 3] = [0x77, 0xDD, 0xAA];
+const CORAL: [u8; 3] = [0xFF, 0x6B, 0x6B];
+const DROP_ITEM_H: i32 = 32;
 
 #[derive(Clone)]
 struct DeviceOption {
     key: String,
     name: String,
+    kind: DeviceKind,
     color: [u8; 3],
+    /// Live charging from the latest poll (not historical series).
+    charging: bool,
+    /// Live percent (-1 when unknown).
+    percent: i32,
 }
 
 #[derive(Clone)]
@@ -42,7 +60,12 @@ struct ChartView {
 enum Hit {
     Close,
     Range(Range),
-    Device(usize),
+    /// Toggle the device dropdown list.
+    DeviceToggle,
+    /// Pick a device from the open dropdown.
+    DeviceItem(usize),
+    /// Padding inside the open menu — swallows clicks so the chart underneath is inert.
+    MenuChrome,
 }
 
 thread_local! {
@@ -51,6 +74,8 @@ thread_local! {
     static VIEW: RefCell<Option<ChartView>> = const { RefCell::new(None) };
     static HITS: Cell<Vec<(RECT, Hit)>> = const { Cell::new(Vec::new()) };
     static CLOSE_RECT: Cell<RECT> = const { Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }) };
+    static DROPDOWN_OPEN: Cell<bool> = const { Cell::new(false) };
+    static DROP_HOVER: Cell<usize> = const { Cell::new(usize::MAX) };
     static DRAGGING: Cell<bool> = const { Cell::new(false) };
     static DRAG_ORIGIN: Cell<POINT> = const { Cell::new(POINT { x: 0, y: 0 }) };
 }
@@ -63,6 +88,7 @@ pub fn is_open() -> bool {
 }
 
 pub fn close() {
+    DROPDOWN_OPEN.set(false);
     let hwnd = WINDOW.get();
     if !hwnd.is_invalid() {
         unsafe { let _ = DestroyWindow(hwnd); }
@@ -70,14 +96,103 @@ pub fn close() {
     }
 }
 
+fn dismiss_dropdown(window: HWND) {
+    if !DROPDOWN_OPEN.get() { return }
+    DROPDOWN_OPEN.set(false);
+    DROP_HOVER.set(usize::MAX);
+    unsafe { let _ = InvalidateRect(Some(window), None, false); }
+}
+
+/// Update open-chart chips from the latest readings: display names, live charging/colors,
+/// and repaint so the history series stays current while the window stays open.
+pub fn refresh_names(devices: &[DeviceStatus]) {
+    let hwnd = WINDOW.get();
+    if hwnd.is_invalid() || !unsafe { IsWindow(Some(hwnd)).as_bool() } { return }
+    let mut layout_changed = false;
+    VIEW.with(|view| {
+        let mut slot = view.borrow_mut();
+        let Some(chart) = slot.as_mut() else { return };
+        for option in &mut chart.devices {
+            let Some(reading) = devices.iter().find(|reading| reading.key == option.key) else { continue };
+            if option.name != reading.name {
+                option.name = reading.name.clone();
+                layout_changed = true;
+            }
+            let color = strip::color(reading);
+            if option.color != color {
+                option.color = color;
+            }
+            let charging = live_charging(reading);
+            if option.charging != charging {
+                option.charging = charging;
+                layout_changed = true;
+            }
+            if option.percent != reading.percent {
+                option.percent = reading.percent;
+            }
+        }
+    });
+    unsafe {
+        if layout_changed {
+            let area = work_area_for(hwnd);
+            let devices = VIEW.with(|v| v.borrow().as_ref().map(|c| c.devices.clone()).unwrap_or_default());
+            let width = content_width(&area, &devices);
+            let height = s(HEIGHT);
+            let mut rect = RECT::default();
+            if GetWindowRect(hwnd, &mut rect).is_ok() {
+                let cx = (rect.left + rect.right) / 2;
+                let cy = (rect.top + rect.bottom) / 2;
+                let x = (cx - width / 2).clamp(area.left + 8, (area.right - 8 - width).max(area.left + 8));
+                let y = (cy - height / 2).clamp(area.top + 8, (area.bottom - 8 - height).max(area.top + 8));
+                let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, width, height, SWP_NOACTIVATE);
+                apply_round_corners(hwnd, width, height);
+            }
+        }
+        // Always repaint: history points are recorded on the same poll that calls us.
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+}
+
+fn live_charging(reading: &DeviceStatus) -> bool {
+    // Match strip tint language: green while charging and awake/connected.
+    reading.charging && reading.connected && !reading.asleep
+}
+
+fn option_from(reading: &DeviceStatus) -> DeviceOption {
+    DeviceOption {
+        key: reading.key.clone(),
+        name: reading.name.clone(),
+        kind: reading.kind,
+        color: strip::color(reading),
+        charging: live_charging(reading),
+        percent: reading.percent,
+    }
+}
+
+fn apply_round_corners(window: HWND, _width: i32, _height: i32) {
+    unsafe {
+        let pref = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            window,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &pref as *const DWM_WINDOW_CORNER_PREFERENCE as *const _,
+            std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+        );
+        let policy = DWMNCRP_ENABLED;
+        let _ = DwmSetWindowAttribute(
+            window,
+            DWMWA_NCRENDERING_POLICY,
+            &policy as *const DWMNCRENDERINGPOLICY as *const _,
+            std::mem::size_of::<DWMNCRENDERINGPOLICY>() as u32,
+        );
+        let _ = SetWindowRgn(window, None, true);
+    }
+}
+
 /// Opens (or replaces) the history chart centered on the work area.
 pub fn open(owner: HWND, selected_key: &str, devices: &[DeviceStatus]) {
     if is_open() { close(); }
-    let options: Vec<DeviceOption> = devices.iter().map(|reading| DeviceOption {
-        key: reading.key.clone(),
-        name: reading.name.clone(),
-        color: strip::color(reading),
-    }).collect();
+    let options: Vec<DeviceOption> = devices.iter().map(option_from).collect();
     if options.is_empty() { return }
 
     let selected = options.iter().position(|d| d.key == selected_key).unwrap_or(0);
@@ -87,7 +202,7 @@ pub fn open(owner: HWND, selected_key: &str, devices: &[DeviceStatus]) {
         let bg = CreateSolidBrush(COLORREF(0x00_1a_1a_1a));
         let class = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
+            style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS | CS_DROPSHADOW,
             lpfnWndProc: Some(chart_proc),
             hInstance: instance.map(|h| h.into()).unwrap_or_default(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
@@ -97,22 +212,23 @@ pub fn open(owner: HWND, selected_key: &str, devices: &[DeviceStatus]) {
         };
         let _ = RegisterClassExW(&class);
 
-        let dpi = if owner.is_invalid() { 96 } else { GetDpiForWindow(owner).max(96) as i32 };
+        let dpi = {
+            let mut point = POINT { x: 0, y: 0 };
+            if unsafe { GetCursorPos(&mut point) }.is_err() {
+                point = POINT { x: 0, y: 0 };
+            }
+            dpi::effective_at_point(point)
+        };
         DPI.set(dpi);
         VIEW.with(|v| *v.borrow_mut() = Some(ChartView {
-            devices: options,
+            devices: options.clone(),
             selected,
             range: Range::Day,
         }));
 
-        let width = s(WIDTH);
+        let area = work_area_for(owner);
         let height = s(HEIGHT);
-        let mut area = RECT::default();
-        let _ = SystemParametersInfoW(
-            SPI_GETWORKAREA, 0,
-            Some((&mut area as *mut RECT).cast()),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        );
+        let width = content_width(&area, &options);
         let x = area.left + ((area.right - area.left) - width) / 2;
         let y = area.top + ((area.bottom - area.top) - height) / 2;
 
@@ -121,13 +237,101 @@ pub fn open(owner: HWND, selected_key: &str, devices: &[DeviceStatus]) {
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             CLASS,
             None,
-            WS_POPUP | WS_BORDER | WS_VISIBLE,
+            WS_POPUP | WS_VISIBLE,
             x, y, width, height,
             parent, None, instance.map(|h| h.into()), None,
         ) else { return };
         WINDOW.set(window);
+        apply_round_corners(window, width, height);
         let _ = SetForegroundWindow(window);
         let _ = InvalidateRect(Some(window), None, false);
+    }
+}
+
+fn work_area_for(_owner: HWND) -> RECT {
+    unsafe {
+        // Extra windows (history) follow the cursor's monitor — not the 0×0 controller / seam.
+        let mut point = POINT { x: 0, y: 0 };
+        if GetCursorPos(&mut point).is_err() {
+            point = POINT { x: 0, y: 0 };
+        }
+        let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return info.rcWork;
+        }
+        let mut area = RECT::default();
+        let _ = SystemParametersInfoW(
+            SPI_GETWORKAREA, 0,
+            Some((&mut area as *mut RECT).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+        area
+    }
+}
+
+fn measure_text(hdc: HDC, font: HFONT, text: &str) -> i32 {
+    unsafe {
+        let _ = SelectObject(hdc, font.into());
+        let wide_text = wide(text);
+        let mut size = SIZE::default();
+        let _ = GetTextExtentPoint32W(hdc, &wide_text, &mut size);
+        size.cx
+    }
+}
+
+fn fit_name(hdc: HDC, font: HFONT, name: &str, max_w: i32) -> String {
+    if max_w <= 0 {
+        return String::new();
+    }
+    unsafe {
+        let _ = SelectObject(hdc, font.into());
+        let full = wide(name);
+        let mut size = SIZE::default();
+        let _ = GetTextExtentPoint32W(hdc, &full, &mut size);
+        if size.cx <= max_w {
+            return name.to_owned();
+        }
+        let chars: Vec<char> = name.chars().collect();
+        let mut lo = 0usize;
+        let mut hi = chars.len();
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2;
+            let candidate = format!("{}…", chars[..mid].iter().collect::<String>());
+            let text = wide(&candidate);
+            let mut measured = SIZE::default();
+            let _ = GetTextExtentPoint32W(hdc, &text, &mut measured);
+            if measured.cx <= max_w {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        if lo == 0 {
+            "…".into()
+        } else {
+            format!("{}…", chars[..lo].iter().collect::<String>())
+        }
+    }
+}
+
+/// Outer window width: enough for the selected device dropdown label, capped to work area.
+fn content_width(area: &RECT, devices: &[DeviceOption]) -> i32 {
+    let min_w = s(MIN_WIDTH);
+    let max_w = ((area.right - area.left) - 24).max(min_w);
+    unsafe {
+        let hdc = GetDC(None);
+        let font = ui_fonts::ui_regular(-s(12));
+        let mut longest = 0;
+        for option in devices {
+            longest = longest.max(measure_text(hdc, font, &option.name));
+        }
+        let _ = DeleteObject(font.into());
+        let _ = ReleaseDC(None, hdc);
+        (s(PAD) * 2 + s(40) + longest + s(28)).max(min_w).min(max_w)
     }
 }
 
@@ -139,6 +343,21 @@ fn soft_fill(rgb: [u8; 3]) -> [u8; 3] {
     const BG: u16 = 0x1a;
     let mix = |c: u8| ((u16::from(c) * 6 + BG * 10) / 16) as u8;
     [mix(rgb[0]), mix(rgb[1]), mix(rgb[2])]
+}
+
+/// Small lightning bolt for charging chips (same shape language as the taskbar strip).
+fn draw_chip_bolt(hdc: HDC, x: i32, y: i32) {
+    unsafe {
+        let points = [(3, 0), (0, 5), (3, 5), (1, 10), (7, 4), (4, 4), (6, 0)]
+            .map(|(dx, dy)| POINT { x: x + s(dx), y: y + s(dy) });
+        let brush = CreateSolidBrush(colorref(CHARGING_RGB));
+        let old_brush = SelectObject(hdc, brush.into());
+        let old_pen = SelectObject(hdc, GetStockObject(NULL_PEN));
+        let _ = Polygon(hdc, &points);
+        let _ = SelectObject(hdc, old_pen);
+        let _ = SelectObject(hdc, old_brush);
+        let _ = DeleteObject(brush.into());
+    }
 }
 
 fn range_label(range: Range) -> String {
@@ -183,20 +402,13 @@ fn paint(window: HWND) {
         let _ = FillRect(memory, &client, bg);
         let _ = DeleteObject(bg.into());
 
-        let title = CreateFontW(-s(13), 0, 0, 0, FW_SEMIBOLD.0 as i32, 0, 0, 0, DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Segoe UI"));
-        let body = CreateFontW(-s(11), 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Segoe UI"));
-        let small = CreateFontW(-s(10), 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Segoe UI"));
+        let title = ui_fonts::ui_semibold(-s(15));
+        let body = ui_fonts::ui_regular(-s(13));
+        let small = ui_fonts::ui_regular(-s(13));
         SetBkMode(memory, TRANSPARENT);
 
         let mut hits = Vec::new();
         let title_h = s(TITLE_H);
-        let bar = RECT { left: 0, top: 0, right: client.right, bottom: title_h };
-        let bar_brush = CreateSolidBrush(COLORREF(0x00_22_22_22));
-        let _ = FillRect(memory, &bar, bar_brush);
-        let _ = DeleteObject(bar_brush.into());
 
         let _ = SelectObject(memory, title.into());
         SetTextColor(memory, COLORREF(0x00_ff_ff_ff));
@@ -211,80 +423,145 @@ fn paint(window: HWND) {
             bottom: (title_h - close_size) / 2 + close_size,
         };
         CLOSE_RECT.set(close);
-        let close_brush = CreateSolidBrush(COLORREF(0x00_2e_2e_2e));
-        let _ = FillRect(memory, &close, close_brush);
-        let _ = DeleteObject(close_brush.into());
-        SetTextColor(memory, COLORREF(0x00_dd_dd_dd));
-        let x_label = wide("✕");
-        let _ = TextOutW(memory, close.left + s(8), close.top + s(6), &x_label);
+        icons::draw(memory, Icon::Close, close.left + s(6), close.top + s(6), s(16), COLORREF(0x00_dd_dd_dd));
         hits.push((close, Hit::Close));
 
-        // Device chips
-        let mut chip_x = s(PAD);
+        // Mockup-style device dropdown (icon + name + chevron). Click opens a device list.
         let chip_y = title_h + s(8);
-        let chip_h = s(28);
-        for (index, option) in view.devices.iter().enumerate() {
-            let label = truncate(&option.name, 18);
-            let chip_w = s(18) + (label.chars().count() as i32 * s(7)).min(s(140));
-            if chip_x + chip_w > client.right - s(PAD) { break }
-            let rect = RECT { left: chip_x, top: chip_y, right: chip_x + chip_w, bottom: chip_y + chip_h };
-            let active = index == view.selected;
-            let fill = if active {
-                CreateSolidBrush(COLORREF(0x00_2e_2e_2e))
-            } else {
-                CreateSolidBrush(COLORREF(0x00_22_22_22))
-            };
-            let _ = FillRect(memory, &rect, fill);
-            let _ = DeleteObject(fill.into());
-            let _ = SelectObject(memory, small.into());
-            SetTextColor(memory, if active { colorref(option.color) } else { COLORREF(0x00_99_99_99) });
-            let text = wide(&label);
-            let _ = TextOutW(memory, rect.left + s(8), rect.top + s(7), &text);
-            hits.push((rect, Hit::Device(index)));
-            chip_x += chip_w + s(6);
-        }
+        let chip_h = s(34);
+        let drop_left = s(PAD);
+        let drop_right = client.right - s(PAD);
+        let drop = RECT { left: drop_left, top: chip_y, right: drop_right, bottom: chip_y + chip_h };
+        let drop_open = DROPDOWN_OPEN.get();
+        let drop_brush = CreateSolidBrush(COLORREF(if drop_open { 0x00_2a_2a_2a } else { 0x00_24_24_24 }));
+        let drop_pen = CreatePen(PS_SOLID, 1, COLORREF(BORDER));
+        let old_brush = SelectObject(memory, drop_brush.into());
+        let old_pen = SelectObject(memory, drop_pen.into());
+        let _ = RoundRect(memory, drop.left, drop.top, drop.right, drop.bottom, s(10), s(10));
+        let _ = SelectObject(memory, old_brush);
+        let _ = SelectObject(memory, old_pen);
+        let _ = DeleteObject(drop_brush.into());
+        let _ = DeleteObject(drop_pen.into());
+
+        let icon_color = if device.charging {
+            colorref(CHARGING_RGB)
+        } else {
+            COLORREF(0x00_ee_ee_ee)
+        };
+        icons::draw(memory, device.kind.icon(), drop.left + s(12), drop.top + s(9), s(16), icon_color);
+        let name_max = (drop.right - drop.left - s(56)).max(s(40));
+        let label = fit_name(memory, small, &device.name, name_max);
+        let _ = SelectObject(memory, small.into());
+        SetTextColor(memory, COLORREF(0x00_ff_ff_ff));
+        let text = wide(&label);
+        let _ = TextOutW(memory, drop.left + s(36), drop.top + s(9), &text);
+        icons::draw(memory, Icon::ChevronDown, drop.right - s(24), drop.top + s(10), s(14), COLORREF(0x00_aa_aa_aa));
+        hits.push((drop, Hit::DeviceToggle));
 
         let points = history::points_in_range(&device.key, view.range);
-        let summary = if points.len() < 2 {
-            tr("Not enough history yet")
+        let last_pct = if device.percent >= 0 {
+            device.percent
+        } else {
+            points.last().map(|p| p.c).unwrap_or(-1)
+        };
+        let low_now = (0..=25).contains(&last_pct) && !device.charging;
+        let (summary, hero_low) = if points.len() < 2 {
+            (tr("Not enough readings yet"), low_now)
         } else {
             let first = points.first().map(|p| p.c).unwrap_or(0);
             let last = points.last().map(|p| p.c).unwrap_or(0);
             let delta = last - first;
-            let sign = if delta > 0 { "+" } else { "" };
-            format!("{}% → {}%  ({}{}%)  ·  {} {}", first, last, sign, delta, points.len(), tr("samples"))
+            let change = if delta > 0 { format!("+{delta}") } else { delta.to_string() };
+            let key = match view.range {
+                Range::Day => "{change}% in the last 24 hours",
+                Range::Week => "{change}% in the last 7 days",
+                Range::Month => "{change}% in the last 30 days",
+            };
+            (
+                trf(key, &[("change", &change)]),
+                low_now || (0..=25).contains(&last),
+            )
         };
-        let summary_y = chip_y + chip_h + s(10);
-        let _ = SelectObject(memory, body.into());
-        SetTextColor(memory, COLORREF(0x00_aa_aa_aa));
-        let summary_w = wide(&summary);
-        let _ = TextOutW(memory, s(PAD), summary_y, &summary_w);
 
-        let tab_top = summary_y + s(24);
+        let hero_y = chip_y + chip_h + s(8);
+        let hero = ui_fonts::ui_bold(-s(28));
+        let _ = SelectObject(memory, hero.into());
+        SetTextColor(memory, if hero_low { colorref(CORAL) } else if device.charging { colorref(CHARGING_RGB) } else { colorref(MINT) });
+        let hero_label = if last_pct >= 0 { format!("{last_pct}%") } else { "--".into() };
+        let hero_w = wide(&hero_label);
+        let mut hero_size = SIZE::default();
+        let _ = GetTextExtentPoint32W(memory, &hero_w, &mut hero_size);
+        let _ = TextOutW(memory, s(PAD), hero_y, &hero_w);
+
+        // Vertical divider + change summary beside the big %.
+        let div_x = s(PAD) + hero_size.cx + s(12);
+        let div_pen = CreatePen(PS_SOLID, 1, COLORREF(0x00_3a_3a_3a));
+        let old_div = SelectObject(memory, div_pen.into());
+        let _ = MoveToEx(memory, div_x, hero_y + s(4), None);
+        let _ = LineTo(memory, div_x, hero_y + s(28));
+        let _ = SelectObject(memory, old_div);
+        let _ = DeleteObject(div_pen.into());
+
+        let _ = SelectObject(memory, body.into());
+        SetTextColor(memory, COLORREF(0x00_99_99_99));
+        let summary_w = wide(&summary);
+        let _ = TextOutW(memory, div_x + s(12), hero_y + s(8), &summary_w);
+        let _ = DeleteObject(hero.into());
+
+        let tab_top = hero_y + s(40);
         let mut tab_x = s(PAD);
+        let tab_h = s(TAB_H - 4);
+        // Segmented control track (rounded).
+        let track = RECT {
+            left: tab_x,
+            top: tab_top,
+            right: tab_x + s(72) * 3 + s(4) * 2,
+            bottom: tab_top + tab_h,
+        };
+        let track_brush = CreateSolidBrush(COLORREF(0x00_22_22_22));
+        let track_pen = CreatePen(PS_SOLID, 1, COLORREF(0x00_33_33_33));
+        let old_b = SelectObject(memory, track_brush.into());
+        let old_p = SelectObject(memory, track_pen.into());
+        let _ = RoundRect(memory, track.left, track.top, track.right, track.bottom, s(10), s(10));
+        let _ = SelectObject(memory, old_b);
+        let _ = SelectObject(memory, old_p);
+        let _ = DeleteObject(track_brush.into());
+        let _ = DeleteObject(track_pen.into());
         for range in [Range::Day, Range::Week, Range::Month] {
             let label = range_label(range);
             let w = s(72);
-            let rect = RECT { left: tab_x, top: tab_top, right: tab_x + w, bottom: tab_top + s(TAB_H - 4) };
+            let rect = RECT { left: tab_x, top: tab_top, right: tab_x + w, bottom: tab_top + tab_h };
             let active = range == view.range;
-            let fill = if active { CreateSolidBrush(COLORREF(0x00_2e_2e_2e)) } else { CreateSolidBrush(COLORREF(0x00_22_22_22)) };
-            let _ = FillRect(memory, &rect, fill);
-            let _ = DeleteObject(fill.into());
-            SetTextColor(memory, if active { COLORREF(0x00_ff_ff_ff) } else { COLORREF(0x00_99_99_99) });
+            if active {
+                let fill = CreateSolidBrush(colorref(MINT));
+                let null_pen = GetStockObject(NULL_PEN);
+                let prev_b = SelectObject(memory, fill.into());
+                let prev_p = SelectObject(memory, null_pen);
+                let _ = RoundRect(memory, rect.left + s(2), rect.top + s(2), rect.right - s(2), rect.bottom - s(2), s(8), s(8));
+                let _ = SelectObject(memory, prev_b);
+                let _ = SelectObject(memory, prev_p);
+                let _ = DeleteObject(fill.into());
+                SetTextColor(memory, COLORREF(0x00_12_12_12));
+            } else {
+                SetTextColor(memory, COLORREF(0x00_99_99_99));
+            }
+            let _ = SelectObject(memory, body.into());
             let text = wide(&label);
-            let _ = TextOutW(memory, rect.left + s(18), rect.top + s(7), &text);
+            let mut size = SIZE::default();
+            let _ = GetTextExtentPoint32W(memory, &text, &mut size);
+            let _ = TextOutW(memory, rect.left + (w - size.cx).max(0) / 2, rect.top + s(7), &text);
             hits.push((rect, Hit::Range(range)));
-            tab_x += w + s(6);
+            tab_x += w + s(4);
         }
-        HITS.set(hits);
 
+        let series_color = if hero_low { CORAL } else if device.charging { CHARGING_RGB } else { device.color };
         let chart = RECT {
             left: s(PAD),
             top: tab_top + s(TAB_H) + s(6),
             right: client.right - s(PAD),
             bottom: client.bottom - s(PAD) - s(18),
         };
-        draw_chart(memory, chart, &points, device.color, &body);
+        draw_chart(memory, chart, &points, series_color, &body);
 
         let _ = SelectObject(memory, body.into());
         SetTextColor(memory, COLORREF(0x00_77_77_77));
@@ -294,6 +571,14 @@ fn paint(window: HWND) {
             Range::Month => tr("Last 30 days"),
         }));
         let _ = TextOutW(memory, s(PAD), client.bottom - s(PAD) - s(12), &legend);
+
+        // No perimeter stroke — CS_DROPSHADOW / DWM elevates the chart window.
+
+        // Device list overlay (drawn last so it sits above hero / tabs / chart).
+        if drop_open {
+            paint_device_menu(memory, &view, &drop, &client, &small, &mut hits);
+        }
+        HITS.set(hits);
 
         let _ = BitBlt(hdc, 0, 0, client.right, client.bottom, Some(memory), 0, 0, SRCCOPY);
         let _ = SelectObject(memory, previous);
@@ -306,9 +591,98 @@ fn paint(window: HWND) {
     }
 }
 
+fn paint_device_menu(
+    hdc: HDC,
+    view: &ChartView,
+    drop: &RECT,
+    client: &RECT,
+    font: &HFONT,
+    hits: &mut Vec<(RECT, Hit)>,
+) {
+    let count = view.devices.len() as i32;
+    if count == 0 { return }
+    let item_h = s(DROP_ITEM_H);
+    let pad_y = s(6);
+    let menu_h = pad_y * 2 + item_h * count;
+    let gap = s(4);
+    // Prefer opening below the selector; flip upward when there isn't enough room.
+    let below_top = drop.bottom + gap;
+    let above_bottom = drop.top - gap;
+    let open_down = below_top + menu_h <= client.bottom - s(PAD)
+        || above_bottom - menu_h < s(TITLE_H);
+    let menu = if open_down {
+        RECT {
+            left: drop.left,
+            top: below_top,
+            right: drop.right,
+            bottom: (below_top + menu_h).min(client.bottom - s(4)),
+        }
+    } else {
+        RECT {
+            left: drop.left,
+            top: (above_bottom - menu_h).max(s(TITLE_H)),
+            right: drop.right,
+            bottom: above_bottom,
+        }
+    };
+
+    unsafe {
+        let brush = CreateSolidBrush(COLORREF(0x00_24_24_24));
+        let pen = CreatePen(PS_SOLID, 1, COLORREF(BORDER));
+        let old_brush = SelectObject(hdc, brush.into());
+        let old_pen = SelectObject(hdc, pen.into());
+        let _ = RoundRect(hdc, menu.left, menu.top, menu.right, menu.bottom, s(10), s(10));
+        let _ = SelectObject(hdc, old_brush);
+        let _ = SelectObject(hdc, old_pen);
+        let _ = DeleteObject(brush.into());
+        let _ = DeleteObject(pen.into());
+
+        // Chrome first, then rows — hit_at uses rfind so DeviceItem wins over MenuChrome.
+        hits.push((menu, Hit::MenuChrome));
+        let name_max = (menu.right - menu.left - s(56)).max(s(40));
+        for (index, option) in view.devices.iter().enumerate() {
+            let top = menu.top + pad_y + index as i32 * item_h;
+            let row = RECT {
+                left: menu.left + s(4),
+                top,
+                right: menu.right - s(4),
+                bottom: top + item_h,
+            };
+            let selected = index == view.selected;
+            let hovered = index == DROP_HOVER.get() && !selected;
+            // Selected: mint text/icon only (no stroke). Hover: subtle lighter gray.
+            if hovered {
+                let fill = CreateSolidBrush(COLORREF(0x00_2c_2c_2c));
+                let null_pen = GetStockObject(NULL_PEN);
+                let prev_b = SelectObject(hdc, fill.into());
+                let prev_p = SelectObject(hdc, null_pen);
+                let _ = RoundRect(hdc, row.left, row.top, row.right, row.bottom, s(8), s(8));
+                let _ = SelectObject(hdc, prev_b);
+                let _ = SelectObject(hdc, prev_p);
+                let _ = DeleteObject(fill.into());
+            }
+            let icon_color = if option.charging {
+                colorref(CHARGING_RGB)
+            } else if selected {
+                colorref(MINT)
+            } else {
+                COLORREF(0x00_ee_ee_ee)
+            };
+            icons::draw(hdc, option.kind.icon(), row.left + s(10), row.top + s(8), s(16), icon_color);
+            let label = fit_name(hdc, *font, &option.name, name_max);
+            let _ = SelectObject(hdc, (*font).into());
+            SetTextColor(hdc, if selected { colorref(MINT) } else { COLORREF(0x00_ff_ff_ff) });
+            let text = wide(&label);
+            let _ = TextOutW(hdc, row.left + s(34), row.top + s(8), &text);
+            hits.push((row, Hit::DeviceItem(index)));
+        }
+    }
+}
+
 fn draw_chart(hdc: HDC, area: RECT, points: &[Point], color: [u8; 3], font: &HFONT) {
     unsafe {
-        let frame = CreateSolidBrush(COLORREF(0x00_24_24_24));
+        // Same dark as the window — no lighter chart box.
+        let frame = CreateSolidBrush(COLORREF(0x00_1a_1a_1a));
         let _ = FillRect(hdc, &area, frame);
         let _ = DeleteObject(frame.into());
 
@@ -336,7 +710,7 @@ fn draw_chart(hdc: HDC, area: RECT, points: &[Point], color: [u8; 3], font: &HFO
             let _ = SelectObject(hdc, old_pen);
             let _ = DeleteObject(grid.into());
             SetTextColor(hdc, COLORREF(0x00_88_88_88));
-            let empty = wide(&tr("Not enough history yet"));
+            let empty = wide(&tr("Not enough readings yet"));
             let _ = TextOutW(hdc, left + s(8), top + height / 2 - s(6), &empty);
             return;
         }
@@ -380,14 +754,10 @@ fn draw_chart(hdc: HDC, area: RECT, points: &[Point], color: [u8; 3], font: &HFO
     }
 }
 
-fn truncate(text: &str, max: usize) -> String {
-    if text.chars().count() <= max { text.into() }
-    else { format!("{}…", text.chars().take(max.saturating_sub(1)).collect::<String>()) }
-}
-
 fn hit_at(point: POINT) -> Option<Hit> {
     let hits = HITS.take();
-    let hit = hits.iter().find(|(rect, _)| {
+    // Last match wins so the dropdown overlay beats tabs/chart underneath.
+    let hit = hits.iter().rfind(|(rect, _)| {
         point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom
     }).map(|(_, hit)| *hit);
     HITS.set(hits);
@@ -438,6 +808,17 @@ unsafe extern "system" fn chart_proc(window: HWND, message: u32, wparam: WPARAM,
                 );
                 LRESULT(0)
             }
+            WM_MOUSEMOVE if DROPDOWN_OPEN.get() && !DRAGGING.get() => {
+                let point = client_point(lparam);
+                let next = match hit_at(point) {
+                    Some(Hit::DeviceItem(index)) => index,
+                    _ => usize::MAX,
+                };
+                if DROP_HOVER.replace(next) != next {
+                    let _ = InvalidateRect(Some(window), None, false);
+                }
+                LRESULT(0)
+            }
             WM_LBUTTONUP => {
                 if DRAGGING.get() {
                     DRAGGING.set(false);
@@ -448,6 +829,7 @@ unsafe extern "system" fn chart_proc(window: HWND, message: u32, wparam: WPARAM,
                 match hit_at(point) {
                     Some(Hit::Close) => close(),
                     Some(Hit::Range(range)) => {
+                        DROPDOWN_OPEN.set(false);
                         VIEW.with(|v| {
                             if let Some(view) = v.borrow_mut().as_mut() {
                                 view.range = range;
@@ -455,7 +837,11 @@ unsafe extern "system" fn chart_proc(window: HWND, message: u32, wparam: WPARAM,
                         });
                         let _ = InvalidateRect(Some(window), None, false);
                     }
-                    Some(Hit::Device(index)) => {
+                    Some(Hit::DeviceToggle) => {
+                        DROPDOWN_OPEN.set(!DROPDOWN_OPEN.get());
+                        let _ = InvalidateRect(Some(window), None, false);
+                    }
+                    Some(Hit::DeviceItem(index)) => {
                         VIEW.with(|v| {
                             if let Some(view) = v.borrow_mut().as_mut() {
                                 if index < view.devices.len() {
@@ -463,14 +849,20 @@ unsafe extern "system" fn chart_proc(window: HWND, message: u32, wparam: WPARAM,
                                 }
                             }
                         });
+                        DROPDOWN_OPEN.set(false);
                         let _ = InvalidateRect(Some(window), None, false);
                     }
-                    None => {}
+                    Some(Hit::MenuChrome) => {}
+                    None => dismiss_dropdown(window),
                 }
                 LRESULT(0)
             }
             WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
-                close();
+                if DROPDOWN_OPEN.get() {
+                    dismiss_dropdown(window);
+                } else {
+                    close();
+                }
                 LRESULT(0)
             }
             WM_CLOSE => {
@@ -481,6 +873,8 @@ unsafe extern "system" fn chart_proc(window: HWND, message: u32, wparam: WPARAM,
                 WINDOW.set(HWND(std::ptr::null_mut()));
                 VIEW.with(|v| *v.borrow_mut() = None);
                 HITS.set(Vec::new());
+                DROPDOWN_OPEN.set(false);
+                DROP_HOVER.set(usize::MAX);
                 DRAGGING.set(false);
                 LRESULT(0)
             }

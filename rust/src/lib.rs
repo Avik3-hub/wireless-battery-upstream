@@ -6,7 +6,9 @@ pub mod device;
 pub mod drivers;
 pub mod hid;
 pub mod i18n;
+pub mod icons;
 pub mod tray_probe;
+pub mod ui_fonts;
 pub mod util;
 
 mod report {

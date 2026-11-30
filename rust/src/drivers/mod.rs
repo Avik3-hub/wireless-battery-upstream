@@ -58,6 +58,7 @@ pub mod logitech_g321;
 pub mod logitech_g435;
 pub mod logitech_g533;
 pub mod logitech_g735;
+pub mod logitech_g930;
 pub mod logitech_prox2;
 pub mod machenike;
 pub mod magegee;

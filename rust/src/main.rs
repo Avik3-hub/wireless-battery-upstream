@@ -2,6 +2,7 @@
 
 mod taskbar;
 mod strip;
+mod dpi;
 mod remembered;
 mod preferences;
 mod support;
@@ -10,6 +11,7 @@ mod compatible;
 mod history;
 mod estimate;
 mod flyout;
+mod soft_shadow;
 mod chart;
 mod setup;
 
@@ -29,6 +31,8 @@ fn main() {
         return;
     }
     i18n::set_language("auto");
+    // Process-private Inter + Font Awesome — no system font install required.
+    wireless_battery::ui_fonts::init();
     wireless_battery::device::set_setup_poll(setup::poll);
     if mode.as_deref() == Some("--scan") {
         for reading in compatible::poll() {

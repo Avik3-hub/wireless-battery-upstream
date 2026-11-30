@@ -1,6 +1,8 @@
 //! Bluetooth fallback: Windows keeps the level it reads over HFP (classic) or the GATT Battery
 //! Service (LE) in a device property, the same value Settings > Bluetooth & devices shows.
-//! Fast Pair earbuds get their left / right / case split from BLE broadcasts.
+//! When that property is missing, mice/keyboards/headsets are also probed over the standard BLE
+//! Battery Service (GATT 0x2A19). Fast Pair earbuds get their left / right / case split from BLE
+//! broadcasts.
 use std::collections::{BTreeMap, BTreeSet};
 
 use windows::Win32::Devices::DeviceAndDriverInstallation::{CM_DEVNODE_STATUS_FLAGS, CM_Get_DevNode_Status, CM_PROB, CR_SUCCESS, DN_HAS_PROBLEM};
@@ -208,17 +210,47 @@ pub fn poll(ctx: &mut PollContext) {
         hid_ids.insert(cont, (c.vid, c.pid));
     }
 
-    // Phones: many (iPhones among them) offer the standard Battery Service over Bluetooth LE. It is
-    // read first, also when Windows has a level: Windows keeps the level a phone sent over HFP until
-    // it sends another, which can stay old for a long time (e.g. at 15 % while it charges at 30 %).
-    // Windows' level stays the fallback. Connected phones only, read once per poll.
+    // Standard BLE Battery Service (GATT 0x180F / 0x2A19):
+    //   * Phones: prefer GATT even when Windows already has a level — HFP can stay stale for a long
+    //     time (e.g. 15 % while the phone charges at 30 %).
+    //   * Mice / keyboards / headsets / gamepads: try GATT only when Windows has no battery property
+    //     (common for OEM BT mice such as Claw's that expose the Battery Service but not the
+    //     classic Windows BT battery property).
     for (cid, name) in &container_name {
         if reported.contains(cid) || !container_conn.get(cid).copied().unwrap_or(false) {
             continue;
         }
-        let phone = container_cod.get(cid).is_some_and(|&c| kind_from_class_of_device(c) == DeviceKind::Phone)
-            || container_cat.get(cid).is_some_and(|c| kind_from_category(c) == DeviceKind::Phone);
-        if !phone {
+        let mut kind = container_cod.get(cid).map(|&c| kind_from_class_of_device(c)).unwrap_or_default();
+        if kind == DeviceKind::Other
+            && let Some(cat) = container_cat.get(cid)
+        {
+            kind = kind_from_category(cat);
+        }
+        if kind == DeviceKind::Other {
+            kind = guess_kind(name);
+        }
+        let has_win = battery.contains_key(cid);
+        let want_gatt = match kind {
+            DeviceKind::Phone => true,
+            DeviceKind::Mouse
+            | DeviceKind::Keyboard
+            | DeviceKind::Headset
+            | DeviceKind::Earbuds
+            | DeviceKind::Gamepad
+                if !has_win =>
+            {
+                true
+            }
+            _ if !has_win && {
+                let n = name.to_lowercase();
+                n.contains("claws") || n.contains("claw's")
+            } =>
+            {
+                true
+            }
+            _ => false,
+        };
+        if !want_gatt {
             continue;
         }
         let Some(&addr) = container_le.get(cid).or_else(|| container_addr.get(cid)) else { continue };
@@ -314,7 +346,7 @@ mod tests {
         assert_eq!(kind_from_class_of_device(0x00240414), DeviceKind::Headset); // CoD audio
         assert_eq!(guess_kind("JBL Go 3"), DeviceKind::Other); // name alone does not say it
         assert_eq!(guess_kind("JBL Go 3 Speaker"), DeviceKind::Speaker);
-        assert_eq!(DeviceKind::Speaker.glyph(), '\u{E7F5}');
+        assert_eq!(DeviceKind::Speaker.glyph(), crate::ui_fonts::VOLUME);
         assert_eq!(DeviceKind::Speaker.label_en(), crate::i18n::n_("Speaker"));
     }
 }

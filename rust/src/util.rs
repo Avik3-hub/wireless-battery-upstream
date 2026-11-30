@@ -48,7 +48,7 @@ pub fn interpolate(mv: i32, mv_table: &[i32], pct_table: &[i32]) -> i32 {
 pub fn guess_kind(name: &str) -> DeviceKind {
     let n = name.to_lowercase();
     let has = |s: &str| n.contains(s);
-    if has("mouse") || has("mice") || has("trackball") {
+    if has("mouse") || has("mice") || has("trackball") || has("claws") || has("claw's") {
         return DeviceKind::Mouse;
     }
     if has("keyboard") || has("keys") {

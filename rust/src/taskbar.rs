@@ -1,16 +1,20 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, COLORREF, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::core::BOOL;
+use windows::Win32::Graphics::Dwm::{
+    DWMNCRP_ENABLED, DWMNCRENDERINGPOLICY, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE,
+    DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE, DwmSetWindowAttribute,
+};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Controls::*;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, SetCapture, VK_LBUTTON, VK_RBUTTON};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
@@ -18,11 +22,14 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, PWSTR, w};
 
 use wireless_battery::device::{self, DeviceKind, DeviceStatus, retain_missing_device};
-use wireless_battery::{i18n::tr, tray_probe, util::wide};
+use wireless_battery::{i18n::tr, tray_probe, ui_fonts, util::wide};
 
 const CLASS: PCWSTR = w!("WirelessBatteryController");
 const VIEW_CLASS: PCWSTR = w!("WirelessBatteryTaskbar");
-use crate::{flyout, history, preferences::{self, Preferences}, strip, support, updater};
+const NOTICE_CLASS: PCWSTR = w!("WirelessBatteryNotice");
+use crate::{chart, dpi, flyout, history, preferences::Preferences, strip, support, updater};
+const NOTICE_BG: u32 = 0x00_1a_1a_1a;
+const NOTICE_CORAL: [u8; 3] = [0xFF, 0x6B, 0x6B];
 const WM_PLACEMENT: u32 = WM_APP + 1;
 const WM_OPEN_MENU: u32 = WM_APP + 2;
 const WM_FLYOUT: u32 = WM_APP + 3;
@@ -31,12 +38,18 @@ const TRAY_ICON_ID: u32 = 1;
 const DRAG_TIMER: usize = 2;
 const NOTICE_TIMER: usize = 3;
 const DEVICE_CHANGE_TIMER: usize = 4;
-const MENU_OUTSIDE_TIMER: usize = 5;
 /// winuser DBT_* (not always exported by the windows crate feature set we use)
 const DBT_DEVICEARRIVAL: usize = 0x8000;
 const DBT_DEVICEREMOVECOMPLETE: usize = 0x8004;
 const DBT_DEVNODES_CHANGED: usize = 0x0007;
 const STATIC_CENTER: WINDOW_STYLE = WINDOW_STYLE(0x0001);
+
+/// Cross-thread bridge for flyout eye toggles (receiver thread → UI via PostMessage).
+static FLYOUT_TOGGLE_KEY: Mutex<Option<String>> = Mutex::new(None);
+/// Cross-thread bridge for flyout inline rename (key, new name; empty name clears override).
+static FLYOUT_RENAME: Mutex<Option<(String, String)>> = Mutex::new(None);
+/// Cross-thread bridge for flyout drag-reorder (full preference order).
+static FLYOUT_REORDER: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
 struct State {
     readings: Vec<DeviceStatus>,
@@ -52,6 +65,8 @@ struct State {
     notified_update: Option<String>,
     /// USB plug/unplug asked for a presence refresh (rescan + faster poll).
     presence_urgent: bool,
+    /// Extra polls after a plug/unplug — HID interfaces often settle after the Windows sound.
+    device_change_followups: u8,
     /// Another poll is needed after the in-flight one (device-change while busy).
     poll_again: bool,
 }
@@ -80,6 +95,8 @@ thread_local! {
     static VIEWS: RefCell<Vec<View>> = const { RefCell::new(Vec::new()) };
     static DRAG: RefCell<Option<Drag>> = const { RefCell::new(None) };
     static NOTICE: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+    static NOTICE_TEXT: RefCell<String> = const { RefCell::new(String::new()) };
+    static NOTICE_DPI: Cell<i32> = const { Cell::new(96) };
     /// Shell_NotifyIcon is present while the taskbar strip is hidden ("Show on the taskbar" off).
     static TRAY_VISIBLE: Cell<bool> = const { Cell::new(false) };
 }
@@ -179,11 +196,22 @@ fn tool_info(owner: HWND, index: usize) -> TTTOOLINFOW {
 
 impl State {
     fn visible(&self) -> Vec<DeviceStatus> {
-        let mut visible: Vec<_> = self.readings.iter().filter(|reading| !self.preferences.hidden.contains(&reading.key)
-            && (reading.key != "system:battery" || self.preferences.hidden.contains("system:battery-opt-in")))
+        let mut visible: Vec<_> = self.readings.iter()
+            .filter(|reading| self.preferences.strip_visible(&reading.key))
+            .cloned()
             .collect();
         visible.sort_by_key(|reading| self.preferences.order.iter().position(|key| key == &reading.key).unwrap_or(usize::MAX));
-        visible.into_iter().take(strip::CAPACITY).cloned().collect()
+        visible.truncate(strip::CAPACITY);
+        self.preferences.apply_display_names(&mut visible);
+        visible
+    }
+
+    /// All known devices for the flyout (including strip-hidden ones so the eye can re-show them).
+    fn flyout_devices(&self) -> Vec<DeviceStatus> {
+        let mut devices: Vec<_> = self.readings.clone();
+        devices.sort_by_key(|reading| self.preferences.order.iter().position(|key| key == &reading.key).unwrap_or(usize::MAX));
+        self.preferences.apply_display_names(&mut devices);
+        devices
     }
     fn poll(&mut self) {
         if self.demo || self.pending.is_some() {
@@ -192,6 +220,7 @@ impl State {
         }
         let (sender, receiver) = mpsc::channel();
         self.pending = Some(receiver);
+        // Urgent follow-ups override this in `receive` after each plug/unplug pass.
         self.next = Instant::now() + Duration::from_secs(60);
         std::thread::spawn(move || {
             let mut readings = crate::compatible::poll();
@@ -200,11 +229,14 @@ impl State {
         });
     }
 
-    /// USB arrival/removal: clear HID cache and poll as soon as possible.
+    /// USB arrival/removal (Windows connect/disconnect sound): rescan presence and charging ASAP,
+    /// then a few follow-up polls while HID interfaces finish enumerating.
     fn on_device_change(&mut self) {
         if self.demo { return }
         device::invalidate_hid_cache();
         self.presence_urgent = true;
+        self.device_change_followups = 3;
+        self.misses.clear();
         self.next = Instant::now();
         self.poll();
     }
@@ -212,7 +244,6 @@ impl State {
     fn receive(&mut self) -> bool {
         match self.pending.as_ref().map(Receiver::try_recv) {
             Some(Ok(incoming)) => {
-                self.presence_urgent = false;
                 let mut observed: Vec<_> = incoming.into_iter().filter(|d| d.percent >= 0 || !d.level_text.is_empty()).collect();
                 crate::compatible::collapse_duplicates(&mut observed);
                 for current in &observed { self.misses.remove(&current.key); }
@@ -252,6 +283,16 @@ impl State {
                     self.poll_again = false;
                     device::invalidate_hid_cache();
                     self.poll();
+                } else if self.presence_urgent {
+                    // Cable/dongle paths often appear a beat after the Windows in/out sound.
+                    if self.device_change_followups > 0 {
+                        self.device_change_followups -= 1;
+                        device::invalidate_hid_cache();
+                        self.next = Instant::now() + Duration::from_millis(750);
+                    } else {
+                        self.presence_urgent = false;
+                        self.next = Instant::now() + Duration::from_secs(60);
+                    }
                 }
                 true
             }
@@ -292,10 +333,10 @@ impl State {
             if reading.charging || reading.full || reading.percent > threshold {
                 self.low_alerts.remove(&reading.key);
             } else if reading.percent >= 0 && reading.percent <= threshold
-                && !self.preferences.hidden.contains(&reading.key)
-                && (reading.key != "system:battery" || self.preferences.hidden.contains("system:battery-opt-in"))
+                && self.preferences.strip_visible(&reading.key)
                 && self.low_alerts.insert(reading.key.clone()) {
-                notices.push(format!("{} · {} · {}%", tr("Plug in soon"), reading.name, reading.percent));
+                let name = self.preferences.display_name(&reading.key, &reading.name);
+                notices.push(format!("{} · {} · {}%", tr("Plug in soon"), name, reading.percent));
             }
         }
         notices.join("\r\n")
@@ -344,7 +385,7 @@ unsafe fn run_window(demo: bool, updated: bool) {
             misses: HashMap::new(), job: None, update: None,
             next_update: Instant::now() + Duration::from_secs(30),
             low_alerts: BTreeSet::new(), notified_update: None,
-            presence_urgent: false, poll_again: false,
+            presence_urgent: false, device_change_followups: 0, poll_again: false,
         }));
         let Ok(window) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             CLASS, w!("Wireless Battery"), WS_POPUP, 0, 0, 0, 0,
@@ -393,43 +434,50 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
             WM_DEVICECHANGE => {
                 let event = wparam.0;
                 if matches!(event, DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE | DBT_DEVNODES_CHANGED) {
-                    // Debounce the burst of USB plug/unplug notifications.
-                    let _ = SetTimer(Some(window), DEVICE_CHANGE_TIMER, 400, None);
+                    // Debounce the burst that accompanies the Windows connect/disconnect sound,
+                    // then on_device_change runs follow-up polls for charging/dongle settle.
+                    let _ = SetTimer(Some(window), DEVICE_CHANGE_TIMER, 200, None);
                 }
                 LRESULT(1)
             }
             WM_TIMER | WM_PLACEMENT => {
-                let (readings, changed, job, warning) = STATE.with(|state| {
+                let (readings, all, changed, job, warning) = STATE.with(|state| {
                     let mut state = state.borrow_mut();
                     let state = state.as_mut().unwrap();
                     let changed = state.receive();
                     if Instant::now() >= state.next { state.poll(); }
                     if Instant::now() >= state.next_update { state.check_updates(false); }
                     let warning = if changed { state.low_battery_notice() } else { String::new() };
-                    (state.visible(), changed, state.finished_job(), warning)
+                    (state.visible(), state.flyout_devices(), changed, state.finished_job(), warning)
                 });
                 sync_taskbars(&readings, changed);
-                if changed { refresh_flyout(); }
+                if changed {
+                    refresh_flyout();
+                    // Keep open Battery history chips/series in sync with strip charging.
+                    chart::refresh_names(&all);
+                }
                 if !warning.is_empty() { notice(window, &warning); }
                 if let Some(job) = job { complete_job(window, job); }
                 LRESULT(0)
             }
             WM_RBUTTONUP | WM_OPEN_MENU => {
-                flyout::close();
-                menu(window);
+                // Same flyout as left-click (tray / strip / second-instance activate).
+                if window == CONTROLLER.get() {
+                    let mut point = POINT::default();
+                    let _ = GetCursorPos(&mut point);
+                    open_flyout_at(point);
+                } else {
+                    open_flyout(window);
+                }
                 LRESULT(0)
             }
             WM_TRAYICON => {
                 let event = (lparam.0 as u32) & 0xffff;
                 match event {
-                    WM_LBUTTONUP => {
+                    WM_LBUTTONUP | WM_RBUTTONUP | WM_CONTEXTMENU => {
                         let mut point = POINT::default();
                         let _ = GetCursorPos(&mut point);
                         open_flyout_at(point);
-                    }
-                    WM_RBUTTONUP | WM_CONTEXTMENU => {
-                        flyout::close();
-                        menu(window);
                     }
                     _ => {}
                 }
@@ -503,28 +551,58 @@ unsafe fn place(view: View, readings: &[DeviceStatus], changed: bool) {
             let bar = view.taskbar;
             if readings.is_empty() || !IsWindowVisible(bar).as_bool() { return None }
             let display = monitor_name(bar)?;
-            if !STATE.with(|state| state.borrow().as_ref().unwrap().preferences.shows_on(&display)) { return None }
+            let placement = STATE.with(|state| state.borrow().as_ref().unwrap().preferences.placement_for(&display));
+            if !STATE.with(|state| state.borrow().as_ref().unwrap().preferences.widget) || !placement.shows() {
+                return None;
+            }
             let (mut bar_bounds, mut tray_bounds) = (RECT::default(), RECT::default());
             GetWindowRect(bar, &mut bar_bounds).ok()?;
             let height = bar_bounds.bottom - bar_bounds.top;
-            let scale = GetDpiForWindow(bar).max(96) as i32;
+            let scale = dpi::effective_for_window(bar);
             let width: i32 = readings.iter().map(|reading| strip::cell_width(reading, scale)).sum();
             if !(24..110).contains(&height) { return None }
-            let fallback = [w!("TrayNotifyWnd"), w!("ClockButton")].into_iter().find_map(|class| {
-                let child = FindWindowExW(Some(bar), None, class, None).ok()?;
-                GetWindowRect(child, &mut tray_bounds).ok()?;
-                (tray_bounds.left > bar_bounds.left && tray_bounds.left < bar_bounds.right).then_some(tray_bounds.left)
-            });
             let notify = CONTROLLER.get();
-            let edge = match tray_probe::tray_left(bar, bar_bounds, notify, WM_PLACEMENT) {
-                tray_probe::TrayEdge::Known(edge) => fallback.map_or(edge, |safe| edge.min(safe)),
-                _ => fallback?,
-            };
-            let gap = if view.primary { strip::scaled(4, scale) } else { -strip::scaled(5, scale) };
-            let x = edge - width + gap;
-            if x <= bar_bounds.left + (bar_bounds.right - bar_bounds.left) / 3 { return None }
-            let room = tray_probe::room(bar, bar_bounds, x, edge, notify, WM_PLACEMENT, Duration::from_secs(2), IsWindowVisible(view.window).as_bool());
-            (room != Some(false)).then_some((POINT { x, y: bar_bounds.top }, x - bar_bounds.left, SIZE { cx: width, cy: height }, scale))
+            let shown = IsWindowVisible(view.window).as_bool();
+            if placement.is_left() {
+                let start = tray_probe::left_content_end(bar, bar_bounds, notify, WM_PLACEMENT)?;
+                let gap = strip::scaled(8, scale);
+                let x = start + gap;
+                // Stay on the left half so a left strip does not drift into the tray zone.
+                if x + width >= bar_bounds.left + (2 * (bar_bounds.right - bar_bounds.left)) / 3 {
+                    return None;
+                }
+                let room = tray_probe::room(
+                    bar, bar_bounds, x, x + width, notify, WM_PLACEMENT, Duration::from_secs(2), shown,
+                );
+                (room != Some(false)).then_some((
+                    POINT { x, y: bar_bounds.top },
+                    x - bar_bounds.left,
+                    SIZE { cx: width, cy: height },
+                    scale,
+                ))
+            } else {
+                let fallback = [w!("TrayNotifyWnd"), w!("ClockButton")].into_iter().find_map(|class| {
+                    let child = FindWindowExW(Some(bar), None, class, None).ok()?;
+                    GetWindowRect(child, &mut tray_bounds).ok()?;
+                    (tray_bounds.left > bar_bounds.left && tray_bounds.left < bar_bounds.right).then_some(tray_bounds.left)
+                });
+                let edge = match tray_probe::tray_left(bar, bar_bounds, notify, WM_PLACEMENT) {
+                    tray_probe::TrayEdge::Known(edge) => fallback.map_or(edge, |safe| edge.min(safe)),
+                    _ => fallback?,
+                };
+                let gap = if view.primary { strip::scaled(4, scale) } else { -strip::scaled(5, scale) };
+                let x = edge - width + gap;
+                if x <= bar_bounds.left + (bar_bounds.right - bar_bounds.left) / 3 { return None }
+                let room = tray_probe::room(
+                    bar, bar_bounds, x, edge, notify, WM_PLACEMENT, Duration::from_secs(2), shown,
+                );
+                (room != Some(false)).then_some((
+                    POINT { x, y: bar_bounds.top },
+                    x - bar_bounds.left,
+                    SIZE { cx: width, cy: height },
+                    scale,
+                ))
+            }
         })();
         if let Some((position, left, size, dpi)) = anchor {
             let mut old = RECT::default();
@@ -579,7 +657,7 @@ fn client_point(lparam: LPARAM) -> POINT {
 }
 
 fn hit_device(window: HWND, x: i32, readings: &[DeviceStatus]) -> Option<usize> {
-    let dpi = unsafe { GetDpiForWindow(window) }.max(96) as i32;
+    let dpi = dpi::effective_for_window(window);
     if x < 0 { return None }
     let mut right = 0;
     readings.iter().position(|reading| {
@@ -589,7 +667,7 @@ fn hit_device(window: HWND, x: i32, readings: &[DeviceStatus]) -> Option<usize> 
 }
 
 fn cell_left(window: HWND, key: &str, readings: &[DeviceStatus]) -> i32 {
-    let dpi = unsafe { GetDpiForWindow(window) }.max(96) as i32;
+    let dpi = dpi::effective_for_window(window);
     let mut left = 0;
     for reading in readings {
         if reading.key == key { return left }
@@ -677,7 +755,21 @@ fn finish_drag(window: HWND) {
 fn open_flyout(anchor_window: HWND) {
     let mut rect = RECT::default();
     unsafe { let _ = GetWindowRect(anchor_window, &mut rect); }
-    open_flyout_at(POINT { x: rect.right, y: rect.top });
+    let open_right = VIEWS.with(|views| {
+        views.borrow().iter().find(|view| view.window == anchor_window).and_then(|view| {
+            let display = monitor_name(view.taskbar)?;
+            Some(STATE.with(|state| {
+                state.borrow().as_ref().unwrap().preferences.placement_for(&display).is_left()
+            }))
+        }).unwrap_or(false)
+    });
+    // Left strip → menus grow right from the strip's left edge; right strip → grow left.
+    let anchor = if open_right {
+        POINT { x: rect.left, y: rect.top }
+    } else {
+        POINT { x: rect.right, y: rect.top }
+    };
+    open_flyout_at_with_side(anchor, Some(open_right));
 }
 
 fn flyout_settings_state() -> flyout::SettingsState {
@@ -686,37 +778,57 @@ fn flyout_settings_state() -> flyout::SettingsState {
         let state = state.as_ref().unwrap();
         let current = current_displays();
         let mut names = current.clone();
-        if let Some(selected) = &state.preferences.displays {
-            names.extend(selected.iter().cloned());
+        if let Some(map) = &state.preferences.placements {
+            names.extend(map.keys().cloned());
         }
-        let monitors = ordered_displays(names).into_iter().map(|(id, label)| {
-            let selected = state.preferences.displays.as_ref().is_some_and(|set| set.contains(&id));
+        let monitors: Vec<_> = ordered_displays(names).into_iter().map(|(id, label)| {
+            let placement = state.preferences.placement_for(&id);
             let connected = current.contains(&id);
-            flyout::MonitorChoice { label, id, selected, connected }
+            flyout::MonitorChoice { label, id, placement, connected }
         }).collect();
+        // Fallback when not opening from a specific strip (tray icon / refresh).
+        let cascade_open_right = monitors.iter()
+            .find(|m| m.connected && m.placement.shows())
+            .map(|m| m.placement.is_left())
+            .unwrap_or_else(|| state.preferences.default_placement.is_left());
         flyout::SettingsState {
             widget: state.preferences.widget,
             startup: state.preferences.startup,
-            all_monitors: state.preferences.displays.is_none(),
             monitors,
+            cascade_open_right,
+            update_ready: state.update.is_some() && state.job.is_none(),
+            busy: state.job.is_some(),
         }
     })
 }
 
 fn refresh_flyout() {
-    let readings = STATE.with(|state| state.borrow().as_ref().unwrap().visible());
-    let low = STATE.with(|state| state.borrow().as_ref().unwrap().preferences.low_battery);
-    flyout::refresh_if_open(&readings, low, flyout_settings_state());
+    let (readings, hidden, low) = STATE.with(|state| {
+        let state = state.borrow();
+        let state = state.as_ref().unwrap();
+        (state.flyout_devices(), state.preferences.hidden.clone(), state.preferences.low_battery)
+    });
+    flyout::refresh_if_open(&readings, &hidden, low, flyout_settings_state());
 }
 
 fn open_flyout_at(anchor: POINT) {
-    let readings = STATE.with(|state| state.borrow().as_ref().unwrap().visible());
-    let low_battery = STATE.with(|state| state.borrow().as_ref().unwrap().preferences.low_battery);
-    let settings = flyout_settings_state();
+    open_flyout_at_with_side(anchor, None);
+}
+
+fn open_flyout_at_with_side(anchor: POINT, cascade_open_right: Option<bool>) {
+    let (readings, hidden, low_battery) = STATE.with(|state| {
+        let state = state.borrow();
+        let state = state.as_ref().unwrap();
+        (state.flyout_devices(), state.preferences.hidden.clone(), state.preferences.low_battery)
+    });
+    let mut settings = flyout_settings_state();
+    if let Some(open_right) = cascade_open_right {
+        settings.cascade_open_right = open_right;
+    }
     let controller = CONTROLLER.get();
     let controller_raw = controller.0 as isize;
     let (send, receive) = mpsc::channel();
-    flyout::toggle(controller, anchor, &readings, low_battery, settings, send);
+    flyout::toggle(controller, anchor, &readings, &hidden, low_battery, settings, send);
     std::thread::spawn(move || {
         while let Ok(action) = receive.recv() {
             let (code, extra) = match action {
@@ -725,8 +837,35 @@ fn open_flyout_at(anchor: POINT) {
                 flyout::Action::CycleLowBattery => (3, 0),
                 flyout::Action::ToggleStartup => (4, 0),
                 flyout::Action::ToggleWidget => (5, 0),
-                flyout::Action::SetAllMonitors => (6, 0),
-                flyout::Action::ToggleMonitor(index) => (7, index as isize),
+                flyout::Action::SetMonitorPlacement { index, place } => {
+                    let place_code = match place {
+                        crate::preferences::DisplayPlacement::Left => 0,
+                        crate::preferences::DisplayPlacement::Right => 1,
+                        crate::preferences::DisplayPlacement::Off => 2,
+                    };
+                    (6, (index as isize) | ((place_code as isize) << 16))
+                }
+                flyout::Action::ToggleVisibility(key) => {
+                    if let Ok(mut slot) = FLYOUT_TOGGLE_KEY.lock() {
+                        *slot = Some(key);
+                    }
+                    (8, 0)
+                }
+                flyout::Action::RenameDevice { key, name } => {
+                    if let Ok(mut slot) = FLYOUT_RENAME.lock() {
+                        *slot = Some((key, name));
+                    }
+                    (9, 0)
+                }
+                flyout::Action::Reorder(order) => {
+                    if let Ok(mut slot) = FLYOUT_REORDER.lock() {
+                        *slot = Some(order);
+                    }
+                    (10, 0)
+                }
+                flyout::Action::CopyDeviceReport => (11, 0),
+                flyout::Action::CheckUpdates => (12, 0),
+                flyout::Action::Exit => (13, 0),
             };
             unsafe {
                 let _ = PostMessageW(Some(HWND(controller_raw as *mut _)), WM_FLYOUT, WPARAM(code), LPARAM(extra));
@@ -764,7 +903,7 @@ fn handle_flyout_action(window: HWND, code: usize, extra: isize) {
             if ok {
                 refresh_flyout();
             } else {
-                info(&tr("Could not change Windows startup."));
+                notice(window, &tr("Could not change Windows startup."));
             }
         }
         5 => {
@@ -782,24 +921,20 @@ fn handle_flyout_action(window: HWND, code: usize, extra: isize) {
             refresh_flyout();
         }
         6 => {
-            let readings = STATE.with(|state| {
-                let mut state = state.borrow_mut();
-                let state = state.as_mut().unwrap();
-                state.preferences.displays = None;
-                if !state.demo { state.preferences.save(); }
-                state.visible()
-            });
-            unsafe { sync_taskbars(&readings, true); }
-            refresh_flyout();
-        }
-        7 => {
-            let index = extra as usize;
-            let id = flyout_settings_state().monitors.get(index).map(|m| m.id.clone());
+            let index = (extra & 0xffff) as usize;
+            let place = match (extra >> 16) & 0xff {
+                0 => crate::preferences::DisplayPlacement::Left,
+                1 => crate::preferences::DisplayPlacement::Right,
+                _ => crate::preferences::DisplayPlacement::Off,
+            };
+            let settings = flyout_settings_state();
+            let id = settings.monitors.get(index).map(|m| m.id.clone());
+            let known: Vec<String> = settings.monitors.iter().map(|m| m.id.clone()).collect();
             if let Some(display) = id {
                 let readings = STATE.with(|state| {
                     let mut state = state.borrow_mut();
                     let state = state.as_mut().unwrap();
-                    state.preferences.toggle_display(&display);
+                    state.preferences.set_placement(&display, place, &known);
                     if !state.demo { state.preferences.save(); }
                     state.visible()
                 });
@@ -807,6 +942,83 @@ fn handle_flyout_action(window: HWND, code: usize, extra: isize) {
                 refresh_flyout();
             }
         }
+        8 => {
+            let key = FLYOUT_TOGGLE_KEY.lock().ok().and_then(|mut slot| slot.take());
+            if let Some(key) = key {
+                let readings = STATE.with(|state| {
+                    let mut state = state.borrow_mut();
+                    let state = state.as_mut().unwrap();
+                    state.preferences.toggle_strip_visible(&key);
+                    if !state.demo { state.preferences.save(); }
+                    state.visible()
+                });
+                unsafe {
+                    sync_taskbars(&readings, true);
+                    sync_tray_icon(CONTROLLER.get());
+                }
+                refresh_flyout();
+            }
+        }
+        9 => {
+            let rename = FLYOUT_RENAME.lock().ok().and_then(|mut slot| slot.take());
+            if let Some((key, name)) = rename {
+                let (strip, all) = STATE.with(|state| {
+                    let mut state = state.borrow_mut();
+                    let state = state.as_mut().unwrap();
+                    state.preferences.set_custom_name(&key, &name);
+                    if !state.demo { state.preferences.save(); }
+                    (state.visible(), state.flyout_devices())
+                });
+                unsafe {
+                    sync_taskbars(&strip, true);
+                    sync_tray_icon(CONTROLLER.get());
+                }
+                refresh_flyout();
+                chart::refresh_names(&all);
+            }
+        }
+        10 => {
+            let order = FLYOUT_REORDER.lock().ok().and_then(|mut slot| slot.take());
+            if let Some(mut order) = order {
+                let readings = STATE.with(|state| {
+                    let mut state = state.borrow_mut();
+                    let state = state.as_mut().unwrap();
+                    // Keep preference keys for devices not currently listed in the flyout.
+                    let extras: Vec<_> = state.preferences.order.iter()
+                        .filter(|key| !order.iter().any(|k| k == *key))
+                        .cloned()
+                        .collect();
+                    order.extend(extras);
+                    state.preferences.order = order;
+                    if !state.demo { state.preferences.save(); }
+                    state.visible()
+                });
+                unsafe {
+                    sync_taskbars(&readings, true);
+                    sync_tray_icon(CONTROLLER.get());
+                }
+                refresh_flyout();
+            }
+        }
+        11 => STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            let state = state.as_mut().unwrap();
+            let readings = state.readings.clone();
+            state.do_job(move || Job::Report(support::device_report(readings)));
+        }),
+        12 => {
+            let can_install = STATE.with(|state| {
+                let state = state.borrow();
+                let state = state.as_ref().unwrap();
+                state.update.is_some() && state.job.is_none()
+            });
+            if can_install {
+                start_update();
+            } else {
+                STATE.with(|state| state.borrow_mut().as_mut().unwrap().check_updates(true));
+            }
+        }
+        13 => unsafe { let _ = DestroyWindow(CONTROLLER.get()); },
         _ => {}
     }
 }
@@ -940,36 +1152,175 @@ fn ordered_displays(names: impl IntoIterator<Item = String>) -> Vec<(String, Str
         .collect()
 }
 
-fn info(text: &str) {
-    unsafe { MessageBoxW(None, PCWSTR(wide(text).as_ptr()), w!("Wireless Battery"), MB_OK | MB_ICONINFORMATION); }
-}
-
 fn close_notice(owner: HWND) {
     unsafe {
         let _ = KillTimer(Some(owner), NOTICE_TIMER);
         let old = NOTICE.replace(HWND(std::ptr::null_mut()));
         if !old.is_invalid() { let _ = DestroyWindow(old); }
+        NOTICE_TEXT.with(|t| t.borrow_mut().clear());
     }
+}
+
+fn notice_colorref(rgb: [u8; 3]) -> COLORREF {
+    COLORREF(u32::from(rgb[0]) | (u32::from(rgb[1]) << 8) | (u32::from(rgb[2]) << 16))
 }
 
 fn notice(owner: HWND, text: &str) {
     close_notice(owner);
     unsafe {
-        let Ok(bar) = FindWindowW(w!("Shell_TrayWnd"), None) else { return };
+        // Bottom-left-ish of the cursor monitor (mockup toast sits near the flyout).
+        let mut cursor = POINT::default();
+        if GetCursorPos(&mut cursor).is_err() {
+            cursor = POINT { x: 0, y: 0 };
+        }
+        let monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
         let mut area = RECT::default();
-        if SystemParametersInfoW(SPI_GETWORKAREA, 0, Some((&mut area as *mut RECT).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).is_err() { return }
-        let dpi = GetDpiForWindow(bar).max(96) as i32;
-        let width = strip::scaled(370, dpi).min(area.right - area.left);
-        let height = strip::scaled(48 + (text.lines().count().saturating_sub(1).min(8) as i32) * 20, dpi);
-        let text = wide(&format!("\r\n{text}"));
-        let Ok(window) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-            w!("STATIC"), PCWSTR(text.as_ptr()), WS_POPUP | WS_BORDER | STATIC_CENTER,
-            area.right - width - 12, area.bottom - height - 12, width, height,
-            Some(owner), None, None, None) else { return };
-        SendMessageW(window, WM_SETFONT, Some(WPARAM(GetStockObject(DEFAULT_GUI_FONT).0 as usize)), None);
+        if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            area = info.rcWork;
+        } else if SystemParametersInfoW(SPI_GETWORKAREA, 0, Some((&mut area as *mut RECT).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).is_err() {
+            return;
+        }
+        let dpi = dpi::effective_at_point(cursor);
+        NOTICE_DPI.set(dpi);
+        NOTICE_TEXT.with(|t| *t.borrow_mut() = text.to_owned());
+        let lines = text.lines().count().max(1).min(8) as i32;
+        let width = strip::scaled(420, dpi).min(area.right - area.left - 24);
+        let height = strip::scaled(44 + (lines - 1) * 18, dpi);
+        let instance = GetModuleHandleW(None).ok();
+        let bg = CreateSolidBrush(COLORREF(NOTICE_BG));
+        let class = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW,
+            lpfnWndProc: Some(notice_proc),
+            hInstance: instance.map(|h| h.into()).unwrap_or_default(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hbrBackground: bg,
+            lpszClassName: NOTICE_CLASS,
+            ..Default::default()
+        };
+        let _ = RegisterClassExW(&class);
+        let x = area.left + 12;
+        let y = area.bottom - height - 12;
+        let Ok(window) = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+            NOTICE_CLASS,
+            None,
+            WS_POPUP,
+            x, y, width, height,
+            Some(owner), None, instance.map(|h| h.into()), None,
+        ) else { return };
+        let pref = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            window,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &pref as *const DWM_WINDOW_CORNER_PREFERENCE as *const _,
+            std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+        );
+        let policy = DWMNCRP_ENABLED;
+        let _ = DwmSetWindowAttribute(
+            window,
+            DWMWA_NCRENDERING_POLICY,
+            &policy as *const DWMNCRENDERINGPOLICY as *const _,
+            std::mem::size_of::<DWMNCRENDERINGPOLICY>() as u32,
+        );
+        let _ = SetWindowRgn(window, None, true);
         NOTICE.set(window);
         let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+        let _ = InvalidateRect(Some(window), None, false);
         SetTimer(Some(owner), NOTICE_TIMER, 6000, None);
+    }
+}
+
+unsafe extern "system" fn notice_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe {
+        match message {
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let _ = BeginPaint(window, &mut ps);
+                paint_notice(window);
+                let _ = EndPaint(window, &ps);
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                close_notice(CONTROLLER.get());
+                LRESULT(0)
+            }
+            WM_ERASEBKGND => LRESULT(1),
+            _ => DefWindowProcW(window, message, wparam, lparam),
+        }
+    }
+}
+
+fn paint_notice(window: HWND) {
+    let text = NOTICE_TEXT.with(|t| t.borrow().clone());
+    if text.is_empty() { return }
+    let dpi = NOTICE_DPI.get();
+    let s = |v: i32| strip::scaled(v, dpi);
+    unsafe {
+        let mut client = RECT::default();
+        if GetClientRect(window, &mut client).is_err() { return }
+        let hdc = GetDC(Some(window));
+        let memory = CreateCompatibleDC(Some(hdc));
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: client.right,
+                biHeight: -client.bottom,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let Ok(bitmap) = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            let _ = ReleaseDC(Some(window), hdc);
+            return;
+        };
+        let previous = SelectObject(memory, bitmap.into());
+        let bg = CreateSolidBrush(COLORREF(NOTICE_BG));
+        let _ = FillRect(memory, &client, bg);
+        let _ = DeleteObject(bg.into());
+
+        let body = ui_fonts::ui_regular(-s(13));
+        SetBkMode(memory, TRANSPARENT);
+
+        // Coral headset SVG — matches low-battery toast mockup.
+        wireless_battery::icons::draw(
+            memory,
+            wireless_battery::icons::Icon::Headset,
+            s(14),
+            (client.bottom - s(16)) / 2,
+            s(16),
+            notice_colorref(NOTICE_CORAL),
+        );
+
+        let _ = SelectObject(memory, body.into());
+        SetTextColor(memory, COLORREF(0x00_ff_ff_ff));
+        let line = text.lines().next().unwrap_or(text.as_str());
+        let wide_line = wide(line);
+        let _ = TextOutW(memory, s(40), (client.bottom - s(13)) / 2, &wide_line);
+
+        wireless_battery::icons::draw(
+            memory,
+            wireless_battery::icons::Icon::Close,
+            client.right - s(28),
+            (client.bottom - s(16)) / 2,
+            s(16),
+            COLORREF(0x00_cc_cc_cc),
+        );
+
+        let _ = BitBlt(hdc, 0, 0, client.right, client.bottom, Some(memory), 0, 0, SRCCOPY);
+        let _ = SelectObject(memory, previous);
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteObject(body.into());
+        let _ = DeleteDC(memory);
+        let _ = ReleaseDC(Some(window), hdc);
     }
 }
 
@@ -993,14 +1344,17 @@ fn complete_job(window: HWND, job: Job) {
                 let available = STATE.with(|state| state.borrow().as_ref().unwrap().update.as_ref().map(|release| release.version.clone()));
                 if let Some(version) = available {
                     let message = format!("{} {version}", tr("Install update"));
-                    if unsafe { MessageBoxW(None, PCWSTR(wide(&message).as_ptr()), w!("Wireless Battery"),
-                        MB_YESNO | MB_ICONINFORMATION) } == IDYES { start_update(); }
-                } else { info(&tr("No newer release is available.")); }
+                    if flyout::show_confirm_dialog(&message) {
+                        start_update();
+                    }
+                } else {
+                    notice(window, &tr("No newer release is available."));
+                }
             } else if let Some(version) = new_version {
                 notice(window, &format!("{} {version}", tr("Update available")));
             }
         }
-        Job::Update(Err(error), true) | Job::Install(Err(error)) => info(&error),
+        Job::Update(Err(error), true) | Job::Install(Err(error)) => notice(window, &error),
         _ => {}
     }
 }
@@ -1028,203 +1382,4 @@ fn current_displays() -> BTreeSet<String> {
         }
     }
     current
-}
-
-/// Build the Settings submenu (widget / monitors / startup) used by the tray menu and flyout.
-unsafe fn build_settings_menu(displays: &mut Vec<String>) -> Option<HMENU> {
-    unsafe {
-        let settings = CreatePopupMenu().ok()?;
-        let current = current_displays();
-        STATE.with(|state| {
-            let state = state.borrow();
-            let state = state.as_ref().unwrap();
-            if let Ok(screens) = CreatePopupMenu() {
-                let mut names = current.clone();
-                if let Some(selected) = &state.preferences.displays { names.extend(selected.iter().cloned()); }
-                for (name, mut label) in ordered_displays(names) {
-                    if !current.contains(&name) { label.push_str(&format!(" ({})", tr("disconnected"))); }
-                    let selected = state.preferences.displays.as_ref().is_some_and(|selected| selected.contains(&name));
-                    let _ = AppendMenuW(screens, checked(selected), displays.len() + 100, PCWSTR(wide(&label).as_ptr()));
-                    displays.push(name);
-                }
-                if !displays.is_empty() { let _ = AppendMenuW(screens, MF_SEPARATOR, 0, None); }
-                let _ = AppendMenuW(screens, checked(state.preferences.displays.is_none()), 5, PCWSTR(wide(&tr("All monitors")).as_ptr()));
-                let _ = AppendMenuW(settings, MF_POPUP, screens.0 as usize, PCWSTR(wide(&tr("Show widget on")).as_ptr()));
-            }
-            let _ = AppendMenuW(settings, checked(state.preferences.widget), 3, PCWSTR(wide(&tr("Show on the taskbar")).as_ptr()));
-            let _ = AppendMenuW(settings, checked(state.preferences.startup), 4, PCWSTR(wide(&tr("Start with Windows")).as_ptr()));
-        });
-        Some(settings)
-    }
-}
-
-/// Dismiss TrackPopupMenu when the user clicks empty space outside any #32768 menu window
-/// (same idea as the flyout's GetAsyncKeyState outside timer).
-unsafe extern "system" fn menu_outside_timer(_window: HWND, _msg: u32, _id: usize, _time: u32) {
-    unsafe {
-        let left = (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16) & 0x8000 != 0;
-        let right = (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16) & 0x8000 != 0;
-        if !left && !right { return }
-        let mut cursor = POINT::default();
-        if GetCursorPos(&mut cursor).is_err() { return }
-        let mut hwnd = WindowFromPoint(cursor);
-        while !hwnd.is_invalid() {
-            let mut buf = [0u16; 64];
-            let n = GetClassNameW(hwnd, &mut buf);
-            let class = String::from_utf16_lossy(&buf[..n as usize]);
-            if class == "#32768" { return }
-            match GetParent(hwnd) {
-                Ok(parent) if !parent.is_invalid() && parent.0 != hwnd.0 => hwnd = parent,
-                _ => break,
-            }
-        }
-        let _ = EndMenu();
-    }
-}
-
-unsafe fn track_menu_at(menu: HMENU, window: HWND, point: POINT, align: TRACK_POPUP_MENU_FLAGS) -> i32 {
-    unsafe {
-        let _ = SetForegroundWindow(window);
-        let _ = SetTimer(Some(window), MENU_OUTSIDE_TIMER, 50, Some(menu_outside_timer));
-        let command = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_LEFTBUTTON | TPM_RIGHTBUTTON | align,
-            point.x, point.y, None, window, None,
-        );
-        let _ = KillTimer(Some(window), MENU_OUTSIDE_TIMER);
-        let _ = PostMessageW(Some(window), WM_NULL, WPARAM(0), LPARAM(0));
-        command.0
-    }
-}
-
-unsafe fn track_menu(menu: HMENU, window: HWND) -> i32 {
-    unsafe {
-        let mut point = POINT::default();
-        let _ = GetCursorPos(&mut point);
-        track_menu_at(menu, window, point, TPM_BOTTOMALIGN)
-    }
-}
-
-fn apply_menu_command(command: i32, displays: &[String], device_keys: &[String], can_install: bool) {
-    match command {
-        1 => STATE.with(|state| state.borrow_mut().as_mut().unwrap().poll()),
-        2 => unsafe { let _ = DestroyWindow(CONTROLLER.get()); },
-        4 => {
-            let ok = STATE.with(|state| {
-                let mut state = state.borrow_mut();
-                let state = state.as_mut().unwrap();
-                let ok = state.preferences.toggle_startup();
-                if ok && !state.demo { state.preferences.save(); }
-                ok
-            });
-            if !ok { info(&tr("Could not change Windows startup.")); }
-        }
-        6 => STATE.with(|state| {
-            let mut state = state.borrow_mut();
-            let state = state.as_mut().unwrap();
-            let readings = state.readings.clone();
-            state.do_job(move || Job::Report(support::device_report(readings)));
-        }),
-        7 if can_install => start_update(),
-        7 => STATE.with(|state| state.borrow_mut().as_mut().unwrap().check_updates(true)),
-        value if value == 3 || value == 5 || value >= 100 => {
-            let readings = STATE.with(|state| {
-                let mut state = state.borrow_mut();
-                let state = state.as_mut().unwrap();
-                match value {
-                    3 => state.preferences.widget = !state.preferences.widget,
-                    5 => state.preferences.displays = None,
-                    100..1000 => {
-                        if let Some(display) = displays.get((value - 100) as usize) { state.preferences.toggle_display(display); }
-                    }
-                    _ => {
-                        if let Some(key) = device_keys.get((value - 1000) as usize) {
-                            let key = if key == "system:battery" { "system:battery-opt-in" } else { key };
-                            if !state.preferences.hidden.remove(key) { state.preferences.hidden.insert(key.to_owned()); }
-                        }
-                    }
-                }
-                if !state.demo { state.preferences.save(); }
-                state.visible()
-            });
-            unsafe {
-                sync_taskbars(&readings, true);
-                sync_tray_icon(CONTROLLER.get());
-            }
-        }
-        _ => {}
-    }
-}
-
-unsafe fn settings_menu(window: HWND) {
-    unsafe {
-        let mut displays = Vec::new();
-        let Some(menu) = build_settings_menu(&mut displays) else { return };
-        let mut point = POINT::default();
-        let _ = GetCursorPos(&mut point);
-        let command = track_menu_at(menu, window, point, TPM_BOTTOMALIGN);
-        let _ = DestroyMenu(menu);
-        apply_menu_command(command, &displays, &[], false);
-        refresh_flyout();
-    }
-}
-
-unsafe fn menu(window: HWND) {
-    unsafe {
-        let Ok(menu) = CreatePopupMenu() else { return };
-        TIPS.with(|tips| {
-            if let Some(tips) = tips.borrow().get(&window_key(window)) { SendMessageW(tips.window, TTM_POP, None, None); }
-        });
-        let _ = AppendMenuW(menu, MF_GRAYED, 0, w!("Wireless Battery"));
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        let mut displays = Vec::new();
-        let mut device_keys = Vec::new();
-        let mut can_install = false;
-        STATE.with(|state| {
-            let state = state.borrow();
-            let state = state.as_ref().unwrap();
-            if state.readings.is_empty() {
-                let _ = AppendMenuW(menu, MF_GRAYED, 0, PCWSTR(wide(&tr("No devices found")).as_ptr()));
-            }
-            for (index, reading) in state.readings.iter().enumerate() {
-                let value = strip::label(reading);
-                let name = if reading.key == "system:battery" { tr("PC battery") } else { reading.name.clone() };
-                let label = if !reading.connected {
-                    format!("{name} · {value} · {}", tr("disconnected"))
-                } else if reading.asleep {
-                    format!("{name} · {value} · {}", tr("asleep"))
-                } else {
-                    format!("{name} · {value}")
-                };
-                let shown = if reading.key == "system:battery" {
-                    state.preferences.hidden.contains("system:battery-opt-in")
-                } else { !state.preferences.hidden.contains(&reading.key) };
-                device_keys.push(reading.key.clone());
-                let _ = AppendMenuW(menu, checked(shown), index + 1000, PCWSTR(wide(&label.replace('&', "&&")).as_ptr()));
-            }
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        });
-        if let Some(settings) = build_settings_menu(&mut displays) {
-            let _ = AppendMenuW(menu, MF_POPUP, settings.0 as usize, PCWSTR(wide(&tr("Settings")).as_ptr()));
-        }
-        STATE.with(|state| {
-            let state = state.borrow();
-            let state = state.as_ref().unwrap();
-            can_install = state.update.is_some() && state.job.is_none();
-            let flags = if state.job.is_some() { MF_GRAYED } else { MF_STRING };
-            let update = if can_install { tr("Install update") } else { tr("Check for updates...") };
-            let _ = AppendMenuW(menu, flags, 7, PCWSTR(wide(&update).as_ptr()));
-            let _ = AppendMenuW(menu, flags, 6, PCWSTR(wide(&tr("Copy device report")).as_ptr()));
-        });
-        let _ = AppendMenuW(menu, MF_STRING, 1, PCWSTR(wide(&tr("Refresh devices")).as_ptr()));
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(menu, MF_STRING, 2, PCWSTR(wide(&tr("Exit")).as_ptr()));
-        let command = track_menu(menu, window);
-        let _ = DestroyMenu(menu);
-        apply_menu_command(command, &displays, &device_keys, can_install);
-    }
-}
-
-fn checked(value: bool) -> MENU_ITEM_FLAGS {
-    if value { MF_STRING | MF_CHECKED } else { MF_STRING }
 }

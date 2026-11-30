@@ -4,9 +4,8 @@ use std::slice;
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, SIZE};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::{ULW_ALPHA, UpdateLayeredWindow};
-use windows::core::w;
-
 use wireless_battery::device::DeviceStatus;
+use wireless_battery::ui_fonts;
 
 pub const CAPACITY: usize = 5;
 
@@ -18,8 +17,9 @@ pub struct DragPaint {
     pub phase: u32,
 }
 
+/// Scale a 96-DPI design length. Prefer [`crate::dpi::effective_for_window`] for `dpi`.
 pub fn scaled(value: i32, dpi: i32) -> i32 {
-    (value * dpi + 48) / 96
+    crate::dpi::scaled(value, dpi)
 }
 
 pub fn label(reading: &DeviceStatus) -> String {
@@ -67,8 +67,8 @@ pub fn render(window: HWND, size: SIZE, dpi: i32, readings: &[DeviceStatus], dra
         let result = if let Ok(bitmap) = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut data, None, 0) {
             let previous = SelectObject(memory, bitmap.into());
             let _ = PatBlt(memory, 0, 0, size.cx, size.cy, BLACKNESS);
-            let icon = CreateFontW(-scaled(16, dpi), 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe MDL2 Assets"));
-            let text = CreateFontW(-scaled(12, dpi), 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI"));
+            let icon = ui_fonts::icons_quality(-scaled(16, dpi), ANTIALIASED_QUALITY);
+            let text = ui_fonts::ui_quality(-scaled(12, dpi), FW_NORMAL.0 as i32, ANTIALIASED_QUALITY);
             let previous_font = SelectObject(memory, icon.into());
             SetBkMode(memory, TRANSPARENT);
             SetTextColor(memory, COLORREF(0x00ff_ffff));

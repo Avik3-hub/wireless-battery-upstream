@@ -311,8 +311,9 @@ fn open_link(addr: u64) -> Option<Link> {
 }
 
 /// Battery level from the standard Bluetooth LE Battery Service (0x180F, Battery Level 0x2A19)
-/// of a paired device, e.g. an iPhone. Only reads of a standard characteristic: nothing is
-/// written. None when the device does not answer within a few seconds.
+/// of a paired device (phones, and mice/keyboards that expose the service). Only reads of a
+/// standard characteristic: nothing is written. None when the device does not answer within a
+/// few seconds.
 pub fn read_gatt_battery(addr: u64) -> Option<u8> {
     use windows::Devices::Bluetooth::BluetoothCacheMode;
     use windows::Devices::Bluetooth::GenericAttributeProfile::GattCommunicationStatus;

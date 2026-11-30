@@ -22,17 +22,17 @@ pub enum DeviceKind {
 }
 
 impl DeviceKind {
-    /// Segoe MDL2 / Fluent icon glyph for the kind (same font the original draws with).
+    /// Segoe MDL2 icon codepoint (drawn with the system MDL2 face via `ui_fonts::icons`).
     pub fn glyph(self) -> char {
         match self {
-            DeviceKind::Mouse => '\u{E962}',
-            DeviceKind::Headset | DeviceKind::Earbuds => '\u{E7F6}',
-            DeviceKind::Speaker => '\u{E7F5}',
-            DeviceKind::Keyboard => '\u{E765}',
-            DeviceKind::Gamepad => '\u{E7FC}',
-            DeviceKind::Phone => '\u{E8EA}',
-            DeviceKind::Microphone => '\u{E720}',
-            DeviceKind::Other => '\u{E83F}',
+            DeviceKind::Mouse => crate::ui_fonts::MOUSE,
+            DeviceKind::Headset | DeviceKind::Earbuds => crate::ui_fonts::HEADSET,
+            DeviceKind::Speaker => crate::ui_fonts::VOLUME,
+            DeviceKind::Keyboard => crate::ui_fonts::KEYBOARD,
+            DeviceKind::Gamepad => crate::ui_fonts::GAMEPAD,
+            DeviceKind::Phone => crate::ui_fonts::MOBILE,
+            DeviceKind::Microphone => crate::ui_fonts::MICROPHONE,
+            DeviceKind::Other => crate::ui_fonts::CUBE,
         }
     }
 
@@ -368,6 +368,7 @@ pub fn poll_hardware(ids: &[(u16, u16)]) -> Vec<DeviceStatus> {
     drivers::logitech_g435::poll(&mut ctx);
     drivers::logitech_g735::poll(&mut ctx);
     drivers::logitech_g533::poll(&mut ctx);
+    drivers::logitech_g930::poll(&mut ctx);
     drivers::astro::poll(&mut ctx);
     drivers::astro_a50_gen4::poll(&mut ctx);
     drivers::logitech::poll(&mut ctx);
@@ -609,6 +610,7 @@ fn poll_with(colls: Vec<HidColl>) -> Vec<DeviceStatus> {
     drivers::logitech_g435::poll(&mut ctx);
     drivers::logitech_g735::poll(&mut ctx);
     drivers::logitech_g533::poll(&mut ctx);
+    drivers::logitech_g930::poll(&mut ctx);
     drivers::astro::poll(&mut ctx);
     drivers::astro_a50_gen4::poll(&mut ctx);
     drivers::logitech::poll(&mut ctx);

@@ -18,6 +18,8 @@ Wireless Battery 2.0 combines device readers from [Ferloom's pinned BatteryHub s
 | Logitech G735 LIGHTSPEED | Imported dedicated HID++ receiver reader. |
 | Logitech PRO X Wireless | Imported HID++ reader includes its voltage calibration. The compatibility reader preserves the G HUB path. |
 | Logitech PRO X2 SUPERSTRIKE | Generic HID++ Unified Battery reader is available. Verify the `C54D` receiver and model name. |
+| Logitech G435 (`046D:0ACB` / `0ADF`) | Native reader: older Realtek dongle uses FFC0 feature/report-6 bridge (audio-gated); newer Holtek uses FF00 CRC frames. Shown as **G435 Wireless Gaming Headset**. |
+| Keychron Link (`3434:D030` / `D031`) | Mice via 008C feature report 51. Keyboards via FF60 B2/A4 — stock firmware does **not** answer A4 over 2.4 GHz (listen-only stays empty); needs Bluetooth or patched A4-push firmware. Guided Launcher capture still wanted if stock ever exposes %. |
 | Razer BlackShark V3 Pro | Ported the C# `1532:0577` PC receiver reader and added packet tests. |
 | Sony DualShock 4, DualSense, DualSense Edge | Imported PlayStation readers. Basic Bluetooth reports can omit battery information. |
 | SteelSeries Apex Pro TKL Wireless | Ported the existing SteelSeries GG reader. It reads the installed GG service over loopback. |

@@ -1,4 +1,4 @@
-//! Unknown-device setup: 30 s capture, local profiles, and poll integration.
+//! Unknown-device setup: guided capture, local profiles, and poll integration.
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::PathBuf;
@@ -9,7 +9,8 @@ use wireless_battery::device::{DeviceKind, DeviceStatus, PollContext};
 use wireless_battery::hid::{self, HidColl, HidDev};
 use wireless_battery::util::{guess_kind, hex4};
 
-const CAPTURE_SECS: u64 = 30;
+/// Seconds spent listening for HID battery reports after the guided plug-in step.
+pub const CAPTURE_SECS: u64 = 20;
 const FEATURE_IDS: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 const FEATURE_LENGTHS: [usize; 3] = [8, 16, 32];
 
@@ -114,7 +115,8 @@ fn frame_key(c: &HidColl, kind: &str, report_id: u8, bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(""))
 }
 
-/// Captures distinct frames for 30 seconds. Safe: no writes on mouse/keyboard/media collections.
+/// Captures distinct frames for [`CAPTURE_SECS`] seconds. Safe: no writes on mouse/keyboard/media collections.
+/// `on_progress` receives elapsed seconds (0..=CAPTURE_SECS) about once per second.
 pub fn capture(on_progress: Option<&dyn Fn(u32)>) -> Vec<CapturedFrame> {
     let collections = hid::enum_hid();
     let known: BTreeSet<_> = wireless_battery::device::poll_all_devices()
