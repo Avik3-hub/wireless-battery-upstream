@@ -2,9 +2,9 @@
 
 Use this while developing. Update when scanning links (OP + **all** comments) or landing fixes.  
 Reply copy-paste text lives in `device-support-replies-pending.md`.  
-**Release:** **v2.1.2** is latest public. Tree is **2.2.0** single-EXE (Compat retired in-process). **Hard bar:** no Trojan labels; **≤ 5** VT detections.  
+**Release:** **v2.2.0** is latest public (single EXE; Compat retired). **Hard bar:** no Trojan labels; **≤ 5** VT detections.  
 **VT note:** never pack Compat into the Inno stub (Trojan/>5). Setup + portable are main EXE + LICENSE only.  
-**Single EXE:** G HUB WS + Cloud III `06B7` + Ultimate 2C + CompX catch-all landed; `run_legacy` removed. Gate before publish: hardcore matrix in [`docs/single-exe-plan.md`](single-exe-plan.md) + Defender/VT.
+**v2.2.0 VT:** Setup `8b46732c…` **3/68**; Portable `86d77f2a…` **1/68**; Microsoft undetected; Defender clean.
 
 ---
 
@@ -15,7 +15,7 @@ Reply copy-paste text lives in `device-support-replies-pending.md`.
 | One program | Setup + portable ship `WirelessBattery.exe` (+ license) only | **done in tree (2.2.0)** |
 | No Compat process | G HUB + Cloud III `06B7` + Ultimate 2C + CompX catch-all native; `run_legacy` removed | **done in tree** |
 | Rejected approach | Embed Compat bytes and extract helper to TEMP / beside EXE | **rejected** |
-| Gate | Hardcore matrix in `single-exe-plan.md`; Defender + real VT before publish | **pending ship** |
+| Gate | Defender + VT (Setup 3/68, Portable 1/68, no Trojan) | **passed — published v2.2.0** |
 
 ---
 
