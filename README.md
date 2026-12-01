@@ -16,8 +16,8 @@ Battery levels of your wireless headset, mouse, keyboard and controller, right o
 
 **Download:** https://github.com/cngksy/wireless-battery/releases/latest — `WirelessBattery-Setup.exe` (recommended) or `WirelessBattery-portable.zip`. No GitHub account needed.
 
-- **Wireless Battery - Setup:** SHA-256 `8f2d3299fa5b532971bdbc73946bd216c9f3dbb237d8949db1d3c1fd88811ad7` — VirusTotal: pending upload by maintainer
-- **Wireless Battery - Portable:** SHA-256 `d4bebb773f210f06ea3f4aca68d474ed14f9aa952aa991661c9ad38ef227e87e` — VirusTotal: pending upload by maintainer
+- **Wireless Battery - Setup:** SHA-256 `8f2d3299fa5b532971bdbc73946bd216c9f3dbb237d8949db1d3c1fd88811ad7` — [VirusTotal report](https://www.virustotal.com/gui/file/8f2d3299fa5b532971bdbc73946bd216c9f3dbb237d8949db1d3c1fd88811ad7)
+- **Wireless Battery - Portable:** SHA-256 `d4bebb773f210f06ea3f4aca68d474ed14f9aa952aa991661c9ad38ef227e87e` — [VirusTotal report](https://www.virustotal.com/gui/file/d4bebb773f210f06ea3f4aca68d474ed14f9aa952aa991661c9ad38ef227e87e)
 
 Latest changes: [v2.1.2 release notes](https://github.com/cngksy/wireless-battery/releases/tag/v2.1.2)
 
