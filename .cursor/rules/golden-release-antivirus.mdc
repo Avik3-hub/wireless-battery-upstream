@@ -32,7 +32,7 @@ Full steps and exact Defender commands: `docs/release-checklist.md`.
 - Do **not** invent or paste fake VT hashes/links for unreleased builds.
 - Do **not** cut a release or commit release notes/README VT updates unless the user asked **and** the VT hard bar passed.
 - Prefer packaging practices already used in-tree (plain Inno Setup / normal release EXEs). Do not add unsigned weird packers, crypters, or novel obfuscation that triggers AV.
-- **Do not** embed `WirelessBattery-Compat.exe` inside `WirelessBattery-Setup.exe`. Compat belongs in the portable ZIP (and may remain beside an upgraded install). Packing Compat into the Inno stub caused Trojan labels and >5 detections.
+- **Do not** ship or embed `WirelessBattery-Compat.exe` (retired). Packing Compat into the Inno stub caused Trojan labels and >5 detections.
 - Do not invent a CI VirusTotal upload requiring API secrets unless already present; local Defender + manual VT + README/notes update is the required bar.
 - CI build artifacts are not a substitute for the maintainer Defender + VT gate before publish.
 - If a published release later shows Trojan labels or **>5** detections on the shipped hashes: **withdraw** (delete release + tag), restore README to the last clean release, note it in `docs/dev-backlog.md`.

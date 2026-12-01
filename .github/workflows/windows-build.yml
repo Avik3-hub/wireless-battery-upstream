@@ -38,8 +38,9 @@ jobs:
           cargo build --release --locked
           if ($LASTEXITCODE -ne 0) { throw 'cargo build --release failed.' }
 
-          .\build-compat.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'build-compat.ps1 failed.' }
+          # Single EXE: Compat is retired (G HUB + former Compat HID paths are native). Do not build or ship WirelessBattery-Compat.exe.
+          Copy-Item -LiteralPath .\target\release\wireless-battery.exe -Destination .\target\release\WirelessBattery.exe -Force
+          Compress-Archive -Path @('.\target\release\WirelessBattery.exe','.\LICENSE') -DestinationPath .\target\release\WirelessBattery-portable.zip -Force
 
           $isccCandidates = @(
             (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
@@ -69,7 +70,8 @@ jobs:
           name: wireless-battery-windows
           path: |
             rust/target/release/wireless-battery.exe
-            rust/target/release/WirelessBattery-Compat.exe
+            rust/target/release/WirelessBattery.exe
             rust/target/release/WirelessBattery-Setup.exe
+            rust/target/release/WirelessBattery-portable.zip
             rust/target/release/SHA256.txt
           if-no-files-found: error

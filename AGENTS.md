@@ -11,7 +11,7 @@ Never cause unnecessary virus warnings. Before every public release:
 5. Only then publish the GitHub release.
 
 Do not invent fake VT hashes for unreleased builds. Do not cut a release unless the user asked **and** the VT bar passed.  
-Do **not** embed `WirelessBattery-Compat.exe` in the Setup Inno stub (portable ZIP only); that was the Trojan/>5 trigger.
+Do **not** ship or spawn `WirelessBattery-Compat.exe` (retired in 2.2.0 — native G HUB + HID ports). Never embed Compat in Setup.
 
 Persistent Cursor rule: `.cursor/rules/golden-release-antivirus.mdc`  
 Full checklist and exact Defender commands: `docs/release-checklist.md`

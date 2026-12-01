@@ -41,6 +41,7 @@ pub mod fnatic;
 pub mod fractal;
 pub mod gamesir;
 pub mod generic;
+pub mod ghub;
 pub mod hyperx;
 pub mod hyperx_cloud2;
 pub mod hyperx_core;

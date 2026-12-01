@@ -11,7 +11,6 @@ Use Rust 1.99 or later with the x64 MSVC toolchain and the Windows SDK. From the
 ```powershell
 cargo test --locked
 cargo build --release --locked
-.\build-compat.ps1
 Start-Process .\target\release\wireless-battery.exe -ArgumentList '--demo'
 ```
 
@@ -27,4 +26,4 @@ The 21 languages are Chinese (Simplified and Traditional), Czech, Dutch, English
 
 The Rust source is distributed under [GPL-3.0-or-later](LICENSE). See [device coverage](DEVICE-COVERAGE.md) for tested paths and gaps.
 
-Place the compiled C# compatibility helper alongside the Rust executable for released device paths that need it. The helper is built from the same C# readers as v1.5.5, with only a headless output entry point added. Rust uses its native drivers first and checks the helper for known hardware without a fresh reading or when G HUB is running. Build the optional installer with Inno Setup from `installer.iss`.
+From 2.2.0 the app is a single EXE: former Compat HID paths and the G HUB WebSocket client run in-process. Build the optional installer with Inno Setup from `installer.iss` (main EXE + license only).

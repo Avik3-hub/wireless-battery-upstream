@@ -2,9 +2,9 @@
 
 Use this while developing. Update when scanning links (OP + **all** comments) or landing fixes.  
 Reply copy-paste text lives in `device-support-replies-pending.md`.  
-**Release:** **v2.1.2** is latest again. **v2.1.3 withdrawn**. **Hard bar:** no Trojan labels; **≤ 5** VT detections.  
-**VT root cause (confirmed):** packing `WirelessBattery-Compat.exe` inside the Inno Setup stub triggered Avira/WithSecure `Trojan.TR/W64.MalwareX` and pushed Setup to 7–8/69. Setup **without** Compat landed **5/69**, no Trojan (same profile as v2.1.2). **Packaging fix:** Setup ships main EXE + LICENSE only; portable ZIP still includes Compat. Upgrades keep an existing Compat beside the install. Next ship waits on a passing VT of that Setup hash.  
-**Next packaging:** true single EXE — full plan in [`docs/single-exe-plan.md`](single-exe-plan.md). Target **2.2.0**. **Rejected:** embed Compat + extract to TEMP.
+**Release:** **v2.1.2** is latest public. Tree is **2.2.0** single-EXE (Compat retired in-process). **Hard bar:** no Trojan labels; **≤ 5** VT detections.  
+**VT note:** never pack Compat into the Inno stub (Trojan/>5). Setup + portable are main EXE + LICENSE only.  
+**Single EXE:** G HUB WS + Cloud III `06B7` + Ultimate 2C + CompX catch-all landed; `run_legacy` removed. Gate before publish: hardcore matrix in [`docs/single-exe-plan.md`](single-exe-plan.md) + Defender/VT.
 
 ---
 
@@ -12,11 +12,10 @@ Reply copy-paste text lives in `device-support-replies-pending.md`.
 
 | Goal | Detail | Status |
 |------|--------|--------|
-| One program | Setup + portable ship `WirelessBattery.exe` (+ license) only | **planned** |
-| No Compat process | Port G HUB + remaining Compat-only HID into Rust; remove `run_legacy` sibling spawn | **planned** |
+| One program | Setup + portable ship `WirelessBattery.exe` (+ license) only | **done in tree (2.2.0)** |
+| No Compat process | G HUB + Cloud III `06B7` + Ultimate 2C + CompX catch-all native; `run_legacy` removed | **done in tree** |
 | Rejected approach | Embed Compat bytes and extract helper to TEMP / beside EXE | **rejected** |
-| First ports | (1) G HUB `:9010` WS (2) Cloud III `06B7` (3) 8BitDo Ultimate 2C (4) CompX catch-all audit | **queued** |
-| Gate | Hardcore matrix in `single-exe-plan.md`; Defender + real VT before publish | **not started** |
+| Gate | Hardcore matrix in `single-exe-plan.md`; Defender + real VT before publish | **pending ship** |
 
 ---
 

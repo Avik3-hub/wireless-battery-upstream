@@ -44,9 +44,7 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 
 [Files]
-; Pack only the main EXE in Setup. Embedding WirelessBattery-Compat.exe beside it inside the
-; Inno stub pushed VirusTotal Trojan heuristics (Avira/WithSecure) above the project bar.
-; Portable ZIP still ships Compat; existing installs keep any already-present Compat on upgrade.
+; Single EXE: main app only (+ license). Compat was retired after native G HUB / HID ports.
 Source: "target\release\wireless-battery.exe"; DestDir: "{app}"; DestName: "WirelessBattery.exe"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 

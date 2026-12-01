@@ -6,8 +6,8 @@ Golden rule: **never cause unnecessary virus warnings.** Do not publish a GitHub
 
 Produce the release binaries you will actually upload (do not rescan an intermediate build, then rebuild):
 
-- `WirelessBattery-Setup.exe` — main EXE + LICENSE only (**never** pack `WirelessBattery-Compat.exe` into the Inno stub; that caused Trojan heuristics and >5 VT hits)
-- `WirelessBattery-portable.zip` (main EXE + Compat + LICENSE; scan the portable `WirelessBattery.exe` inside, matching README / release notes)
+- `WirelessBattery-Setup.exe` — main EXE + LICENSE only (single EXE; **never** pack Compat)
+- `WirelessBattery-portable.zip` (main EXE + LICENSE only; scan the portable `WirelessBattery.exe` inside, matching README / release notes)
 - `SHA256.txt` — **always** generate with the script below; never hand-edit or paste `Get-FileHash` output
 
 ### Generate `SHA256.txt` (required)
@@ -68,7 +68,7 @@ Get-MpThreatDetection | Sort-Object InitialDetectionTime -Descending | Select-Ob
 
 **Do not ship if Defender flags.** Investigate (false positive vs real issue) before any release. Fix packaging or wait for definition updates; do not “release anyway.”
 
-Optional: also scan the portable ZIP and any bundled compatibility helper included in the release package.
+Optional: also scan the portable ZIP.
 
 ## 3. VirusTotal (required) — hard bar
 
@@ -94,7 +94,7 @@ Match the existing style (see `.github/release-v2.0.0.md` and the README VirusTo
 ```markdown
 ## Verification
 
-- Microsoft Defender: no threats found in the final app, compatibility helper, installer or portable ZIP.
+- Microsoft Defender: no threats found in the final app, installer or portable ZIP.
 - **Wireless Battery - Setup:** [VirusTotal report](https://www.virustotal.com/gui/file/<setup-sha256>)
 - **Wireless Battery - Portable:** [VirusTotal report](https://www.virustotal.com/gui/file/<portable-sha256>)
 - Exact SHA-256 values are included in `SHA256.txt`.

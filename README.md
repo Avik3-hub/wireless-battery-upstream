@@ -133,14 +133,13 @@ The EXE is built locally and is not digitally signed, so no antivirus can be gua
 
 ## Source code and building
 
-The complete corresponding source code is in this repository; every release also has a "Source code" archive. The main application lives in `rust/` (Rust + x64 MSVC). The `legacy/` folder holds the old C# 1.x app and the compatibility readers used by `rust/build-compat.ps1`. The logo and icon sources are in the `assets` folder.
+The complete corresponding source code is in this repository; every release also has a "Source code" archive. The main application lives in `rust/` (Rust + x64 MSVC). The `legacy/` folder holds the old C# 1.x readers kept as reference after the Compat helper was retired. The logo and icon sources are in the `assets` folder.
 
     cd rust
     cargo test --locked
     cargo build --release --locked
-    .\build-compat.ps1
 
-The installer is built with Inno Setup 6 from `rust/installer.iss`.
+The installer is built with Inno Setup 6 from `rust/installer.iss`. Portable ZIP is the release EXE plus `LICENSE` only (single EXE).
 
 `--scan` prints the current device readings. `--languages` lists the built-in languages. `--demo` draws sample indicators without querying hardware.
 
