@@ -292,6 +292,99 @@ pub fn poll(ctx: &mut PollContext) {
         };
         add_or_merge(ctx, s, prod, vid, pid);
     }
+    poll_unknown(ctx);
+}
+
+fn is_compx_excluded(vid: u16, pid: u16) -> bool {
+    // Same exclusions as legacy Battery.IsCompxExcluded.
+    match vid {
+        0x373B => matches!(pid, 0x11CA | 0x11CB | 0x1203 | 0x1204 | 0x1178 | 0x101B | 0x1014),
+        0x3554 => matches!(pid, 0xFA09 | 0xFB40),
+        _ => true,
+    }
+}
+
+fn is_compx_cable(vid: u16, pid: u16) -> bool {
+    matches!((vid, pid), (0x3554, 0xF58C | 0xF58F | 0xF506 | 0xF55E) | (0x373B, 0x1273))
+}
+
+fn mouse_name(vid: u16, pid: u16, product: &str) -> String {
+    if matches!((vid, pid), (0x3554, 0xF58A | 0xF58C) | (0x373B, 0x1272 | 0x1273)) {
+        return "VXE R1 / NordicMouse".into();
+    }
+    let mut name = product.trim().to_owned();
+    for suffix in [" Wireless Receiver", " Dongle", " Receiver", " 2.4G"] {
+        if let Some(stripped) = name.strip_suffix(suffix) {
+            name = stripped.trim().to_owned();
+        }
+    }
+    if vid == 0x373B && pid == 0x10C9 && name.eq_ignore_ascii_case("Nearlink Mouse") {
+        return "ATK X1 SE".into();
+    }
+    if name.is_empty() || name.eq_ignore_ascii_case("2.4G Wireless") {
+        return if vid == 0x373B { "ATK wireless mouse".into() } else { "Wireless mouse".into() };
+    }
+    name
+}
+
+/// Catch-all for untabled CompX / ATK / VXE mice that speak report-08 (legacy IsVxeMouse).
+fn poll_unknown(ctx: &mut PollContext) {
+    let mut candidates: Vec<HidColl> = ctx
+        .colls
+        .iter()
+        .filter(|c| {
+            (c.vid == 0x3554 || c.vid == 0x373B)
+                && !is_compx_excluded(c.vid, c.pid)
+                && !ctx.is_claimed(c.vid, c.pid)
+                && c.page() >= 0xFF00
+                && c.in_len() as usize >= LEN
+                && c.out_len() as usize >= LEN
+        })
+        .cloned()
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    candidates.sort_by_key(|c| {
+        (
+            !is_compx_cable(c.vid, c.pid),
+            !(c.page() == 0xFF02 && c.usage() == 0x0002),
+        )
+    });
+    let mut best: Option<(DeviceStatus, u16, u16)> = None;
+    for channel in &candidates {
+        let product = Product {
+            vid: channel.vid,
+            pid: channel.pid,
+            name: "Wireless mouse",
+            group: "catch",
+            cable: is_compx_cable(channel.vid, channel.pid),
+        };
+        let Some(Reading::Power(level, power, mv)) = read(channel, &product) else {
+            continue;
+        };
+        let name = mouse_name(channel.vid, channel.pid, &crate::hid::product_string(channel));
+        let status = DeviceStatus {
+            key: format!("compx:{:04x}:{:04x}", channel.vid, channel.pid),
+            name,
+            kind: DeviceKind::Mouse,
+            via: if product.cable { "USB cable" } else { "2.4 GHz receiver" }.into(),
+            percent: level,
+            charging: power || product.cable,
+            millivolts: mv,
+            hw: Some((channel.vid, channel.pid)),
+            grace_sec: 1800,
+            ..Default::default()
+        };
+        best = Some((status, channel.vid, channel.pid));
+        break;
+    }
+    if let Some((status, vid, pid)) = best {
+        ctx.add(status, vid, pid);
+        for channel in &candidates {
+            ctx.claim(channel.vid, channel.pid);
+        }
+    }
 }
 
 #[cfg(test)]

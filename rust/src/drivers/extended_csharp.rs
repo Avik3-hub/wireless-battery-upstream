@@ -19,6 +19,27 @@ fn aula_reply(reply: &[u8]) -> Option<(u8, bool)> {
         .then(|| (reply[4], false))
 }
 
+fn ultimate2c_reply(reply: &[u8]) -> Option<(u8, bool)> {
+    if reply.len() < 15 || (reply[0] != 1 && reply[0] != 4) {
+        return None;
+    }
+    let status = reply[14];
+    let percent = status & 0x7F;
+    (percent <= 100).then_some((percent, status & 0x80 != 0 && percent < 100))
+}
+
+fn read_ultimate2c(channel: &HidColl) -> Option<(i32, bool)> {
+    let port = HidDev::open_read_only(channel)?;
+    port.flush();
+    let end = crate::util::Deadline::in_ms(600);
+    while !end.passed() {
+        if let Some((percent, charging)) = port.read(end.left_ms().min(100)).and_then(|r| ultimate2c_reply(&r)) {
+            return Some((i32::from(percent), charging));
+        }
+    }
+    None
+}
+
 fn read(channel: &HidColl, request: &[u8], milliseconds: u64, parse: fn(&[u8]) -> Option<(u8, bool)>) -> Option<(i32, bool)> {
     let port = HidDev::open(channel)?;
     port.flush();
@@ -35,6 +56,12 @@ pub fn poll(ctx: &mut PollContext) {
                     DeviceStatus { key: "8bitdo:ultimate-2".into(), name: "8BitDo Ultimate 2 Wireless for PC".into(),
                         via: "2.4 GHz receiver".into(), kind: DeviceKind::Gamepad, ..Default::default() },
                     read(&channel, &[0x81, 4, 0x21, 1, 0, 0, 6], 350, ultimate2_reply)
+                ),
+            (0x2DC8, pid, 1, 5, in_len, _)
+                if matches!(pid, 0x310A | 0x301A | 0x301B) && in_len >= 15 => (
+                    DeviceStatus { key: "8bitdo:ultimate-2c".into(), name: "8BitDo Ultimate 2C Wireless".into(),
+                        via: "2.4 GHz receiver".into(), kind: DeviceKind::Gamepad, ..Default::default() },
+                    read_ultimate2c(&channel)
                 ),
             (0x03F0, 0x08BE, 0xFF13, 0xFF00, 64, 64) => (
                 DeviceStatus { key: "hyperx:cloud-alpha-2-wireless".into(), name: "HyperX Cloud Alpha 2 Wireless".into(),
@@ -76,5 +103,10 @@ mod tests {
         assert_eq!(alpha2_reply(&[0x51, 2, 101, 0, 0, 0, 0]), None);
         assert_eq!(aula_reply(&[0, 0x20, 1, 0, 89]), Some((89, false)));
         assert_eq!(aula_reply(&[0, 0x20, 2, 0, 89]), None);
+        let mut pad = [0; 15];
+        pad[0] = 1;
+        pad[14] = 0x80 | 55;
+        assert_eq!(ultimate2c_reply(&pad), Some((55, true)));
+        assert_eq!(ultimate2c_reply(&pad[..14]), None);
     }
 }

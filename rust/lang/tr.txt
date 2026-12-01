@@ -255,9 +255,9 @@ Recent updates = Son güncellemeler
 Loading... = Yükleniyor...
 Join the Discord server = Discord sunucusuna katıl
 Card on click = Tıklamada kart
-When the mouse leaves the card = When the mouse leaves the card
-When I click elsewhere (like Control Center) = When I click elsewhere (like Control Center)
-Close the card = Close the card
+When the mouse leaves the card = Fare karttan ayrılınca
+When I click elsewhere (like Control Center) = Başka yere tıklayınca (bildirim merkezi gibi)
+Close the card = Kartı kapat
 Card with details = Ayrıntılı kart
 Only the name and level (tooltip) = Yalnızca ad ve seviye (araç ipucu)
 Nothing = Hiçbir şey
@@ -294,7 +294,8 @@ The widget is hidden on that taskbar until there is room again. You can also mov
 Speaker = Hoparlör
 No devices found = Cihaz bulunamadı
 PC battery = Bilgisayar pili
-Start with Windows = Windows ile başlat
+Start with Windows = Windows ile başlat
+
 Light mode = Aydınlık mod
 Copy device report = Cihaz raporunu kopyala
 Device report is being copied, please wait a few seconds. = Cihaz raporu kopyalanıyor, lütfen birkaç saniye bekleyin.
@@ -349,3 +350,4 @@ Close = Kapat
 {change}% in the last 30 days = Son 30 günde %{change}
 Battery percent = Pil yüzdesi
 Type the battery % you see on the device now (1–100).\nThis is not the device name. = Cihazda gördüğünüz pil yüzdesini yazın (1–100).\nBu cihaz adı değil.
+Automatic = Otomatik

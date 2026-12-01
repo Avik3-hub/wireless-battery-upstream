@@ -2,7 +2,51 @@
 
 Use this while developing. Update when scanning links (OP + **all** comments) or landing fixes.  
 Reply copy-paste text lives in `device-support-replies-pending.md`.  
-**Release:** user asked to ship **v2.1.2** (Defender + real SHA-256; VirusTotal left to maintainer).
+**Release:** **v2.2.0** is latest public (single EXE; Compat retired). **Hard bar:** no Trojan labels; **≤ 5** VT detections.  
+**VT note:** never pack Compat into the Inno stub (Trojan/>5). Setup + portable are main EXE + LICENSE only.  
+**v2.2.0 VT:** Setup `8b46732c…` **3/68**; Portable `86d77f2a…` **1/68**; Microsoft undetected; Defender clean.
+
+---
+
+## Next release goal — single EXE (kill Compat)
+
+| Goal | Detail | Status |
+|------|--------|--------|
+| One program | Setup + portable ship `WirelessBattery.exe` (+ license) only | **done in tree (2.2.0)** |
+| No Compat process | G HUB + Cloud III `06B7` + Ultimate 2C + CompX catch-all native; `run_legacy` removed | **done in tree** |
+| Rejected approach | Embed Compat bytes and extract helper to TEMP / beside EXE | **rejected** |
+| Gate | Defender + VT (Setup 3/68, Portable 1/68, no Trojan) | **passed — published v2.2.0** |
+
+---
+
+## Forum scan 2026-12-01 (evening)
+
+Live pass: GitHub issues #1–#22 with every comment; Reddit r/windowsapps `1y1hpy3` (nested, including collapsed); r/coolgithubprojects `1y6gu3i`; r/CodingTR `1y6gmw0`; Donanım Arşivi `1273709` and the other-app thread `1273232`.
+
+### New since the morning audit
+
+| Who | Ask | Status |
+|-----|-----|--------|
+| **#12** pikikaki777 (2026-12-01) | (1) OP1w 4k works wireless, shows **off while charging** (2) **two** PRO X 2 LIGHTSPEED rows at 79% (`046D:0AF7` receiver + G HUB) (3) UI half Windows language / half English — wants a language setting or English default | **shipped in 2.1.3** + GitHub reply posted |
+| **#21** NoahBK | “It works perfectly now.” | **done** — issue closed |
+| **Mrtenbelovv DM** (2026-12-01 evening) | 2.1.2: G435 appeared at **0%**, then later showed real charge; will try Keychron Link keyboard | **G435 done** (transient first-read). Keychron `3434:D030` still waiting on their keyboard report. Reply draft ready |
+
+### Already posted, waiting on them
+
+| Who | State |
+|-----|--------|
+| #18 #19 #20 #22 | Maintainer replies + **2.2.0** follow-up comments posted 2026-12-01 |
+| #14 | Verify nudge already on GitHub |
+| #13 | Closing thanks posted after manual-download success |
+| itsadmiral, MelodicMycologist484, wasr_33, Valuable-Ad5506, Own_Attorney8697, NagiSage | 2.1.2-era replies already on Reddit |
+| ServeNo3137 | PT 2.0.0 reply up; English **2.2.0** M913 nudge still needs Reddit login — see `docs/replies-2.2.0-paste-now.md` |
+| lolloberga | Redmi Buds + doubled keyboard/mouse later confirmed working. Done |
+| xFxem / furkangorur | No posts after the Turkish reply on `1273709` |
+| NULLKOMMA_0 | No new comment. Last note: switched to Ferloom’s BatteryHub (RAM / tray icons). Transparency + icon-hover left out of scope |
+| CodingTR Impressive-Cry2839 | Praise + signing wish — reply draft ready, needs Reddit login |
+| Mrtenbelovv DM | Draft ready, needs Reddit login |
+
+`1273232` is Jon Snow’s thread for the **other** app (krisgfx). Fevell Z1 / Throne Raito / “keyboard not shown” there are not Wireless Battery reports.
 
 ---
 
@@ -105,10 +149,11 @@ Sources this pass: all **OPEN** GH (#18–#22) full bodies; closed #13/#14/#17/#
 | # | Who | Ask (incl. comments) | Status |
 |---|-----|----------------------|--------|
 | 18 | Josh-Twist | AULA F108ProV2C sticky 80% when hub closed; cable `38A6:273A` | Need hub-open vs hub-closed Copy device reports; cannot invent reject-80 |
-| 19 | Levandowsci | Barracuda 2.4G | Fixed in tree — reply after release |
-| 20 | sqwi-ty | G435 LIGHTSPEED | Fixed in tree — reply after release |
-| 21 | NoahBK | ATK F1 PRO dual tray rows | Fixed in tree — reply after release |
-| 22 | theuz14 | Baseus AeQur GH02 `10D6:4802` | Need capture / protocol; draft ready |
+| 12 closed | pikikaki777 | OP1w 4k off while charging; PRO X 2 LIGHTSPEED duplicate (`0AF7` + G HUB); mixed UI language | All three **fixed in tree** (next release). Cable B4 when the dongle is asleep. Settings → Language side list. Chart strings translated |
+| 19 | Levandowsci | Barracuda 2.4G | Reply posted — waiting on retest |
+| 20 | sqwi-ty | G435 LIGHTSPEED | Reply posted — waiting on retest |
+| 21 | NoahBK | ATK F1 PRO dual tray rows | **Verified** — “works perfectly”, closed |
+| 22 | theuz14 | Baseus AeQur GH02 `10D6:4802` | Need-data reply posted — waiting on capture |
 | 13 closed | vuongbrian59-wq | BlackShark OK after manual DL; in-app update SHA error | SHA fixed in tree; optional thanks after release |
 | 14 closed | Piro771 | Aerox 90% vs 85% | Fix in 2.1.0+; nudge verify on 2.1.1 |
 
@@ -126,7 +171,7 @@ Sources this pass: all **OPEN** GH (#18–#22) full bodies; closed #13/#14/#17/#
 | Representative_Fan87 | Model O 2 PRO | Already replied need capture — wait |
 | Zealousideal_Pear964 | DeathAdder V3 HS | Already replied verify — wait |
 | Valuable-Ad5506 | Vaxee E1 4K + Keychron K8 Pro | Need follow-up after report — not posted |
-| Mrtenbelovv DM | G435 + Keychron Link | G435 fixed in tree; Link limited; DM not replied |
+| Mrtenbelovv DM | G435 + Keychron Link | G435 **confirmed** on 2.1.2 (0% then OK). Keychron keyboard pending. Reply draft ready |
 | Forum xFxem | G930 / Claws / tray % | TR reply already posted |
 | Forum furkangorur | Basilisk X / MX Keys | TR reply already posted |
 
@@ -138,6 +183,8 @@ Sources this pass: all **OPEN** GH (#18–#22) full bodies; closed #13/#14/#17/#
 - Orbital / Model O `2035` / Vaxee E1 / H510+King Ultra / Baseus — no safe frame  
 - Synapse process scraping — no (AV); use HID  
 - ~~Logitech multi-mouse~~ — same-unit / same-model dual-path collapse in tree; SUPERSTRIKE and Superlight stay distinct SKUs
+- OP1w 4k while charging — same B4 read on the mouse's own USB PID when the dongle reports asleep. No invented charging byte. Retest on the next release
+- PRO X 2 LIGHTSPEED headset G HUB + receiver — collapsed in tree (`g pro x 2 lightspeed`)
 
 ---
 

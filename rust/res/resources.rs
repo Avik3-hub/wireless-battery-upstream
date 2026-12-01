@@ -34,9 +34,12 @@ BEGIN
       VALUE "CompanyName", "Wireless Battery"
       VALUE "FileDescription", "{description}"
       VALUE "FileVersion", "{version}"
+      VALUE "InternalName", "WirelessBattery"
+      VALUE "OriginalFilename", "WirelessBattery.exe"
       VALUE "ProductName", "Wireless Battery"
       VALUE "ProductVersion", "{version}"
       VALUE "LegalCopyright", "GPL-3.0-or-later"
+      VALUE "Comments", "https://github.com/cngksy/wireless-battery"
     END
   END
   BLOCK "VarFileInfo"

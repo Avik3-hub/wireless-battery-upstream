@@ -1,4 +1,4 @@
-# Wireless Battery 2.1.2
+# Wireless Battery 2.2.0
 
 Battery levels of your wireless headset, mouse, keyboard and controller, right on the Windows 10/11 taskbar.
 
@@ -16,10 +16,10 @@ Battery levels of your wireless headset, mouse, keyboard and controller, right o
 
 **Download:** https://github.com/cngksy/wireless-battery/releases/latest — `WirelessBattery-Setup.exe` (recommended) or `WirelessBattery-portable.zip`. No GitHub account needed.
 
-- **Wireless Battery - Setup:** SHA-256 `8f2d3299fa5b532971bdbc73946bd216c9f3dbb237d8949db1d3c1fd88811ad7` — [VirusTotal report](https://www.virustotal.com/gui/file/8f2d3299fa5b532971bdbc73946bd216c9f3dbb237d8949db1d3c1fd88811ad7)
-- **Wireless Battery - Portable:** SHA-256 `d4bebb773f210f06ea3f4aca68d474ed14f9aa952aa991661c9ad38ef227e87e` — [VirusTotal report](https://www.virustotal.com/gui/file/d4bebb773f210f06ea3f4aca68d474ed14f9aa952aa991661c9ad38ef227e87e)
+- **Wireless Battery - Setup:** SHA-256 `8b46732c5dad405bd817841569294bda110236d9c40bf88f95b482e8f0095b9f` — [VirusTotal report](https://www.virustotal.com/gui/file/8b46732c5dad405bd817841569294bda110236d9c40bf88f95b482e8f0095b9f)
+- **Wireless Battery - Portable:** SHA-256 `86d77f2a6c3b2de8e990ea9ca65be7c0137a0523abb97e81e39a6b6a0067b66e` — [VirusTotal report](https://www.virustotal.com/gui/file/86d77f2a6c3b2de8e990ea9ca65be7c0137a0523abb97e81e39a6b6a0067b66e)
 
-Latest changes: [v2.1.2 release notes](https://github.com/cngksy/wireless-battery/releases/tag/v2.1.2)
+Latest changes: [v2.2.0 release notes](https://github.com/cngksy/wireless-battery/releases/tag/v2.2.0)
 
 ## What’s in the app
 
@@ -78,6 +78,7 @@ If your device still doesn't appear, [send a device report](#bug-report).
 These models have built-in support in Wireless Battery.
 
 - **8BitDo** Ultimate 2 Wireless for PC
+- **8BitDo** Ultimate 2C Wireless
 - **AJAZZ** 2.4G 8K
 - **ASUS** ROG Harpe Ace Aim Lab Edition
 - **AttackShark** X11 / V3
@@ -106,8 +107,6 @@ These models have built-in support in Wireless Battery.
 
 ### Known limitations
 
-- 8BitDo Ultimate 2C Wireless<br>
-  The tested 2.4 GHz receiver provides no usable battery reading, so the indicator shows `--`.
 - Sony DualShock 4, DualSense and DualSense Edge<br>
   In basic Bluetooth mode, the short reports carry no battery data.
 
@@ -133,14 +132,13 @@ The EXE is built locally and is not digitally signed, so no antivirus can be gua
 
 ## Source code and building
 
-The complete corresponding source code is in this repository; every release also has a "Source code" archive. The main application lives in `rust/` (Rust + x64 MSVC). The `legacy/` folder holds the old C# 1.x app and the compatibility readers used by `rust/build-compat.ps1`. The logo and icon sources are in the `assets` folder.
+The complete corresponding source code is in this repository; every release also has a "Source code" archive. The main application lives in `rust/` (Rust + x64 MSVC). The `legacy/` folder holds the old C# 1.x readers kept as reference after the Compat helper was retired. The logo and icon sources are in the `assets` folder.
 
     cd rust
     cargo test --locked
     cargo build --release --locked
-    .\build-compat.ps1
 
-The installer is built with Inno Setup 6 from `rust/installer.iss`.
+The installer is built with Inno Setup 6 from `rust/installer.iss`. Portable ZIP is the release EXE plus `LICENSE` only (single EXE).
 
 `--scan` prints the current device readings. `--languages` lists the built-in languages. `--demo` draws sample indicators without querying hardware.
 

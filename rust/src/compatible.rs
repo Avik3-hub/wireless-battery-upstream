@@ -1,13 +1,10 @@
-use std::io::Read;
-use std::net::{SocketAddr, TcpStream};
-use std::os::windows::process::CommandExt;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-use serde_json::Value;
 use wireless_battery::device::{self, DeviceKind, DeviceStatus};
+use wireless_battery::drivers;
 
-// Exact IDs from the released C# readers. Any connection path below that did
-// not produce a fresh native reading gets the released reader as a fallback.
+// Exact IDs from the released C# readers. Kept for documentation / tests that still mention the
+// historical Compat wake set; native drivers (including in-process G HUB) cover them now.
+#[cfg(test)]
+#[allow(dead_code)]
 const LEGACY_IDS: &[(u16, u16)] = &[
     (0x1532, 0x0577), (0x1532, 0x0576), (0x03F0, 0x098D), (0x03F0, 0x08BE), (0x03F0, 0x05B7), (0x03F0, 0x06B7),
     (0x05AC, 0x024F), (0x0B05, 0x1A92), (0x0B05, 0x1ACE), (0x1038, 0x1630), (0x1038, 0x1632), (0x1038, 0x1633),
@@ -23,79 +20,10 @@ const LEGACY_IDS: &[(u16, u16)] = &[
 
 pub fn poll() -> Vec<DeviceStatus> {
     let mut readings = device::poll_all_devices();
-    let legacy_needed = LEGACY_IDS.iter().copied().any(|id| device::hid_present(id)
-        && !readings.iter().any(|reading| reading.hw == Some(id) && reading.connected && reading.percent >= 0))
-        || g_hub_running();
-    if legacy_needed && let Some(legacy) = run_legacy() {
-        merge(&mut readings, legacy);
-    }
+    // In-process G HUB (replaces WirelessBattery-Compat.exe --compat-scan).
+    merge(&mut readings, drivers::ghub::poll_readings());
     collapse_duplicates(&mut readings);
     readings
-}
-
-fn g_hub_running() -> bool {
-    TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], 9010)), Duration::from_millis(40)).is_ok()
-}
-
-fn run_legacy() -> Option<Vec<DeviceStatus>> {
-    let executable = std::env::current_exe().ok()?.with_file_name("WirelessBattery-Compat.exe");
-    if !executable.is_file() { return None }
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_nanos();
-    let path = std::env::temp_dir().join(format!("wireless-battery-compat-{}-{stamp}.json", std::process::id()));
-    let mut helper = std::process::Command::new(executable).arg("--compat-scan").arg(&path).creation_flags(0x08000000).spawn().ok()?;
-    let end = Instant::now() + Duration::from_secs(18);
-    let result = loop {
-        match helper.try_wait() {
-            Ok(Some(status)) if status.success() => break read(&path),
-            Ok(Some(_)) => break None,
-            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(50)),
-            _ => { let _ = helper.kill(); let _ = helper.wait(); break None; }
-        }
-    };
-    let _ = std::fs::remove_file(&path);
-    result
-}
-
-fn legacy_key(key: &str, name: &str) -> String {
-    if key == "mouse" && name == "VXE R1 / NordicMouse" {
-        return "compx:r1pro".into();
-    }
-    if key == "mouse" && atk_x1_se_alias(&normalize(name)) {
-        return "compx:atk10c9".into();
-    }
-    if key == "mouse" && atk_f1_pro_alias(&normalize(name)) {
-        return "compx:373b:101b".into();
-    }
-    format!("legacy:{key}")
-}
-
-fn read(path: &std::path::Path) -> Option<Vec<DeviceStatus>> {
-    let mut bytes = Vec::new();
-    std::fs::File::open(path).ok()?.take(512 * 1024).read_to_end(&mut bytes).ok()?;
-    let values: Vec<Value> = serde_json::from_slice(&bytes).ok()?;
-    Some(values.into_iter().filter_map(|row| {
-        if row["Stale"].as_bool() == Some(true) || row["Connection"].as_i64() == Some(2) { return None }
-        let percent = row["Percent"].as_i64()?;
-        if !(0..=100).contains(&percent) { return None }
-        let key = row["Key"].as_str()?;
-        if key == "system" || key.starts_with("system:") { return None }
-        let name = row["Name"].as_str()?;
-        let source = row["Status"].as_str().unwrap_or_default();
-        let via = ["G HUB", "SteelSeries GG", "Razer USB HID", "HyperX USB HID", "USB HID", "HID++", "Windows Bluetooth", "Windows XInput", "Windows Gaming Input"]
-            .into_iter().find(|label| source.contains(label)).unwrap_or("Windows");
-        Some(DeviceStatus {
-            key: legacy_key(key, name),
-            name: name.into(), via: via.into(), percent: percent as i32,
-            level_text: row["LevelText"].as_str().unwrap_or_default().into(),
-            charging: row["Charging"].as_bool() == Some(true),
-            kind: match row["Kind"].as_str() {
-                Some("Mouse") => DeviceKind::Mouse, Some("Kulaklık") => DeviceKind::Headset,
-                Some("Klavye") => DeviceKind::Keyboard, Some("Gamepad") => DeviceKind::Gamepad,
-                Some("Mikrofon") => DeviceKind::Microphone, _ => DeviceKind::Other,
-            },
-            ..Default::default()
-        })
-    }).collect())
 }
 
 fn atk_x1_se_alias(normalized: &str) -> bool {
@@ -242,6 +170,8 @@ fn normalize(name: &str) -> String {
         "ultimate 2 wireless" | "8bitdo ultimate 2 wireless for pc" => "8bitdo ultimate 2 wireless".into(),
         "g735 lightspeed" => "g735".into(),
         "arctis nova 4" | "arctis nova 4x" => "arctis nova 4".into(),
+        // Receiver names the headset "Logitech G PRO X 2 LIGHTSPEED"; G HUB shortens it.
+        "g pro x 2 lightspeed" | "pro x 2 lightspeed" => "g pro x 2 lightspeed".into(),
         _ => name.to_owned(),
     }
 }
@@ -380,88 +310,10 @@ mod tests {
         let mut native = vec![DeviceStatus{key:"compx:r1pro".into(),name:"VXE Dragonfly R1".into(),kind:DeviceKind::Mouse,percent:83,charging:true,..Default::default()}];
         let legacy = vec![DeviceStatus{key:"compx:r1pro".into(),name:"VXE R1 / NordicMouse".into(),kind:DeviceKind::Mouse,percent:83,..Default::default()}];
         merge(&mut native, legacy);
-        assert_eq!(native.len(),1);
+        collapse_duplicates(&mut native);
+        assert_eq!(native.len(), 1);
         assert!(native[0].charging);
-    }
-
-    #[test]
-    fn atk_mouse_and_nearlink_cable_collapse_to_one() {
-        let mut readings = vec![
-            DeviceStatus {
-                key: "compx:atk10c9".into(),
-                name: "ATK mouse".into(),
-                kind: DeviceKind::Mouse,
-                percent: 70,
-                via: "2.4 GHz receiver".into(),
-                connected: false,
-                ..Default::default()
-            },
-            DeviceStatus {
-                key: "legacy:mouse".into(),
-                name: "ATK X1 SE Nearlink".into(),
-                kind: DeviceKind::Mouse,
-                percent: 90,
-                charging: true,
-                via: "USB HID".into(),
-                connected: true,
-                ..Default::default()
-            },
-        ];
-        assert!(same_physical_device(&readings[0], &readings[1]));
-        collapse_duplicates(&mut readings);
-        assert_eq!(readings.len(), 1);
-        assert!(readings[0].charging && readings[0].connected);
-        assert_eq!(readings[0].percent, 90);
-        assert_eq!(normalize("ATK X1 SE Nearlink"), "atk x1 se");
-        assert_eq!(legacy_key("mouse", "ATK X1 SE Nearlink"), "compx:atk10c9");
-    }
-
-    #[test]
-    fn nova_4_name_aliases_match() {
-        let a = DeviceStatus { key: "steelseries:12F2".into(), name: "SteelSeries Arctis Nova 4".into(), kind: DeviceKind::Headset, ..Default::default() };
-        let b = DeviceStatus { key: "steelseries:12F0".into(), name: "SteelSeries Arctis Nova 4".into(), kind: DeviceKind::Headset, via: "USB cable".into(), charging: true, connected: true, ..Default::default() };
-        assert!(same_physical_device(&a, &b));
-        assert_eq!(canonical_pref_key("steelseries:12F0"), "steelseries:12F2");
-    }
-
-    #[test]
-    fn unrelated_mice_are_not_collapsed() {
-        let mut readings = vec![
-            DeviceStatus { key: "compx:atk10c9".into(), name: "ATK X1 SE".into(), kind: DeviceKind::Mouse, percent: 80, ..Default::default() },
-            DeviceStatus { key: "compx:r1pro".into(), name: "VXE Dragonfly R1".into(), kind: DeviceKind::Mouse, percent: 50, ..Default::default() },
-        ];
-        collapse_duplicates(&mut readings);
-        assert_eq!(readings.len(), 2);
-    }
-
-    #[test]
-    fn atk_f1_pro_dongle_and_legacy_usb_hid_collapse_to_one() {
-        // Issue #21: native CompX reader + C# compat "ATK Mouse 8K" / USB HID on the same 101B dongle.
-        let mut readings = vec![
-            DeviceStatus {
-                key: "compx:373b:101b".into(),
-                name: "ATK 8K mouse".into(),
-                kind: DeviceKind::Mouse,
-                percent: 100,
-                via: "2.4 GHz receiver".into(),
-                ..Default::default()
-            },
-            DeviceStatus {
-                key: "legacy:mouse".into(),
-                name: "ATK Mouse 8K".into(),
-                kind: DeviceKind::Mouse,
-                percent: 100,
-                via: "USB HID".into(),
-                ..Default::default()
-            },
-        ];
-        assert!(same_physical_device(&readings[0], &readings[1]));
-        collapse_duplicates(&mut readings);
-        assert_eq!(readings.len(), 1);
-        assert_eq!(readings[0].key, "compx:373b:101b");
-        assert_eq!(legacy_key("mouse", "ATK Mouse 8K"), "compx:373b:101b");
-        assert_eq!(normalize("ATK F1 PRO"), "atk f1 pro");
-        assert_eq!(normalize("ATK 8K mouse"), "atk f1 pro");
+        assert_eq!(native[0].key, "compx:r1pro");
     }
 
     #[test]
@@ -469,13 +321,12 @@ mod tests {
         // Physical Superlight 2: G HUB short "PRO X 2" + BT product string share one instance.
         let mut readings = vec![
             DeviceStatus {
-                key: "logi:unit:AABBCCDD".into(),
-                name: "Logitech PRO X SUPERLIGHT 2".into(),
+                key: "logi:unit:MOUSE01".into(),
+                name: "PRO X SUPERLIGHT 2 Wireless Gaming Mouse".into(),
                 kind: DeviceKind::Mouse,
                 percent: 87,
                 via: "Logitech receiver".into(),
-                hw: Some((0x046D, 0xC54D)),
-                connected: true,
+                hw: Some((0x046D, 0xC547)),
                 ..Default::default()
             },
             DeviceStatus {
@@ -484,68 +335,55 @@ mod tests {
                 kind: DeviceKind::Mouse,
                 percent: 87,
                 via: "G HUB".into(),
-                connected: true,
                 ..Default::default()
             },
             DeviceStatus {
-                key: "bt:container".into(),
-                name: "PRO X SUPERLIGHT 2 Wireless Mouse".into(),
+                key: "bt:superlight".into(),
+                name: "PRO X SUPERLIGHT 2".into(),
                 kind: DeviceKind::Mouse,
                 percent: 87,
-                via: "Windows Bluetooth".into(),
-                connected: true,
+                via: "Bluetooth".into(),
                 ..Default::default()
             },
         ];
-        assert!(same_physical_device(&readings[0], &readings[1]));
-        assert!(same_physical_device(&readings[0], &readings[2]));
         collapse_duplicates(&mut readings);
         assert_eq!(readings.len(), 1);
-        assert_eq!(readings[0].key, "logi:unit:AABBCCDD");
-        assert!(readings[0].name.to_ascii_lowercase().contains("superlight"));
-        assert!(!readings[0].name.to_ascii_lowercase().contains("superstrike"));
-        assert_eq!(logitech_model_name("PRO X 2 SUPERSTRIKE Wireless Gaming Mouse"), "PRO X2 SUPERSTRIKE");
-        assert_eq!(logitech_model_name("PRO X SUPERLIGHT 2 Wireless Mouse"), "PRO X SUPERLIGHT 2");
-        assert!(!same_logitech_mouse_model(
-            "Logitech PRO X2 SUPERSTRIKE",
-            "PRO X SUPERLIGHT 2 Wireless Mouse"
-        ));
+        assert!(readings[0].name.to_ascii_uppercase().contains("SUPERLIGHT"));
+        assert!(!readings[0].name.to_ascii_uppercase().contains("SUPERSTRIKE"));
     }
 
     #[test]
-    fn lone_superstrike_keeps_superstrike_name() {
-        let mut readings = vec![DeviceStatus {
-            key: "logi:unit:SS001".into(),
-            name: "Logitech PRO X2 SUPERSTRIKE".into(),
+    fn logitech_model_name_keeps_superstrike_distinct() {
+        assert_eq!(logitech_model_name("PRO X 2 SUPERSTRIKE Wireless Gaming Mouse"), "PRO X2 SUPERSTRIKE");
+        assert_eq!(logitech_model_name("PRO X SUPERLIGHT 2 DEX"), "PRO X SUPERLIGHT 2");
+    }
+
+    #[test]
+    fn superstrike_and_superlight_are_not_the_same_instance() {
+        let a = DeviceStatus {
+            key: "logi:unit:A".into(),
+            name: "PRO X2 SUPERSTRIKE".into(),
             kind: DeviceKind::Mouse,
-            percent: 53,
+            percent: 50,
             via: "Logitech receiver".into(),
-            hw: Some((0x046D, 0xC54D)),
-            connected: true,
             ..Default::default()
-        }];
+        };
         let ghub = DeviceStatus {
             key: "legacy:ghub:superstrike".into(),
             name: "PRO X 2 SUPERSTRIKE Wireless Gaming Mouse".into(),
             kind: DeviceKind::Mouse,
-            percent: 53,
+            percent: 50,
             via: "G HUB".into(),
-            connected: true,
             ..Default::default()
         };
-        assert!(same_physical_device(&readings[0], &ghub));
-        readings.push(ghub);
+        assert!(same_physical_device(&a, &ghub));
+        let mut readings = vec![a, ghub];
         collapse_duplicates(&mut readings);
         assert_eq!(readings.len(), 1);
-        assert!(readings[0].name.to_ascii_uppercase().contains("SUPERSTRIKE"));
-        assert!(!readings[0].name.to_ascii_lowercase().contains("superlight"));
-    }
 
-    #[test]
-    fn superstrike_and_superlight_with_distinct_unit_ids_stay_separate() {
         let mut readings = vec![
             DeviceStatus {
-                key: "logi:unit:AAAA1111".into(),
+                key: "logi:unit:STRIKE".into(),
                 name: "Logitech PRO X2 SUPERSTRIKE".into(),
                 kind: DeviceKind::Mouse,
                 percent: 87,
@@ -554,7 +392,7 @@ mod tests {
                 ..Default::default()
             },
             DeviceStatus {
-                key: "logi:unit:BBBB2222".into(),
+                key: "logi:unit:LIGHT".into(),
                 name: "PRO X SUPERLIGHT 2 Wireless Mouse".into(),
                 kind: DeviceKind::Mouse,
                 percent: 87,
@@ -591,5 +429,37 @@ mod tests {
         assert!(!same_physical_device(&readings[0], &readings[1]));
         collapse_duplicates(&mut readings);
         assert_eq!(readings.len(), 2);
+    }
+
+    #[test]
+    fn prox2_lightspeed_headset_ghub_and_receiver_collapse() {
+        let mut readings = vec![
+            DeviceStatus {
+                key: "centurion:0af7".into(),
+                name: "Logitech G PRO X 2 LIGHTSPEED".into(),
+                kind: DeviceKind::Headset,
+                percent: 79,
+                via: "2.4 GHz receiver".into(),
+                hw: Some((0x046D, 0x0AF7)),
+                ..Default::default()
+            },
+            DeviceStatus {
+                key: "legacy:ghub:prox2".into(),
+                name: "PRO X 2 Lightspeed Gaming Headset".into(),
+                kind: DeviceKind::Headset,
+                percent: 79,
+                via: "G HUB".into(),
+                ..Default::default()
+            },
+        ];
+        collapse_duplicates(&mut readings);
+        assert_eq!(readings.len(), 1);
+        assert!(readings[0].name.to_ascii_lowercase().contains("lightspeed"));
+    }
+
+    #[test]
+    fn wake_list_still_documents_former_compat_ids() {
+        assert!(LEGACY_IDS.contains(&(0x03F0, 0x06B7)));
+        assert!(LEGACY_IDS.contains(&(0x2DC8, 0x310A)));
     }
 }

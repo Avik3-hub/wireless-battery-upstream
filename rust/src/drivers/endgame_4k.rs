@@ -11,6 +11,10 @@
 //!            01 ok, 03 busy (read again), 08 / 11 mouse asleep or out of range
 //!   B4       battery: reply [16] = level %. No charging flag is known for this family.
 //!   0E       mouse info: reply [16..17] = 67 33 (VID), [18..19] = the mouse's PID (little endian)
+//!
+//! On the cable the mouse enumerates as its own PID (1972 / 1984 / 1968 / 1982) with the same
+//! FF01:0002 collection. The dongle then reports asleep, which used to show the mouse as off.
+//! A B4 level from that mouse PID is the cable reading and is shown as charging.
 //!   0F       probe: after a failed command the dongle stays silent until a 0F gets through, so it
 //!            is sent only after a failure (sending it every poll keeps the mouse awake).
 //!
@@ -24,6 +28,8 @@ use crate::util::{hex4, sleep_ms};
 
 const VID: u16 = 0x3367;
 const DONGLE_4K: u16 = 0x1970;
+/// Mouse USB identities (same PIDs the info command returns). Present on the cable.
+const MOUSE_PIDS: [u16; 4] = [0x1972, 0x1984, 0x1968, 0x1982];
 const REPORT: u8 = 0xA1;
 pub const CMD_BATTERY: u8 = 0xB4;
 pub const CMD_INFO: u8 = 0x0E;
@@ -106,34 +112,98 @@ fn read(c: &HidColl) -> Option<(Battery, Option<&'static str>)> {
     Some((b, name))
 }
 
+fn config_colls(ctx: &PollContext, pid: u16) -> Vec<HidColl> {
+    ctx.find(VID, pid, |c| c.page() == 0xFF01 && c.usage() == 0x0002 && c.feat_len() >= 64)
+}
+
+/// Which interface to show. A live percent on the mouse's own USB identity wins over a
+/// dongle that only reports asleep (the radio drops while the cable is plugged in).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Source {
+    Dongle,
+    Cable { pid: u16, charging: bool },
+}
+
+pub fn pick_source(dongle: Option<Battery>, cable_pid: Option<u16>, cable: Option<Battery>) -> Option<Source> {
+    match (dongle, cable_pid.zip(cable)) {
+        (Some(Battery::Level(_)), _) => Some(Source::Dongle),
+        (_, Some((pid, Battery::Level(_)))) => Some(Source::Cable { pid, charging: true }),
+        (Some(_), _) => Some(Source::Dongle),
+        (_, Some((pid, _))) => Some(Source::Cable { pid, charging: false }),
+        (None, None) => None,
+    }
+}
+
 pub fn poll(ctx: &mut PollContext) {
     if ctx.is_claimed(VID, DONGLE_4K) {
         return;
     }
-    let colls = ctx.find(VID, DONGLE_4K, |c| c.page() == 0xFF01 && c.usage() == 0x0002 && c.feat_len() >= 64);
-    let Some((c, (battery, name))) = colls.iter().find_map(|c| read(c).map(|r| (c, r))) else { return };
+    let dongle = config_colls(ctx, DONGLE_4K).into_iter().find_map(|c| {
+        let path = c.path.clone();
+        read(&c).map(|(battery, name)| (path, battery, name))
+    });
+    let dongle_battery = dongle.as_ref().map(|(_, battery, _)| match battery {
+        Battery::Level(level) => Battery::Level(*level),
+        Battery::Asleep => Battery::Asleep,
+    });
+    let cable = if matches!(dongle_battery, Some(Battery::Level(_))) {
+        None
+    } else {
+        MOUSE_PIDS.iter().copied().find_map(|pid| {
+            if ctx.is_claimed(VID, pid) {
+                return None;
+            }
+            config_colls(ctx, pid).into_iter().find_map(|c| {
+                let path = c.path.clone();
+                read(&c).map(|(battery, name)| (pid, path, battery, name))
+            })
+        })
+    };
+    let cable_pid = cable.as_ref().map(|(pid, _, _, _)| *pid);
+    let cable_battery = cable.as_ref().map(|(_, _, battery, _)| match battery {
+        Battery::Level(level) => Battery::Level(*level),
+        Battery::Asleep => Battery::Asleep,
+    });
+    let Some(source) = pick_source(dongle_battery, cable_pid, cable_battery) else { return };
+    let (path, battery, info_name, via, charging, hw_pid) = match source {
+        Source::Dongle => {
+            let (path, battery, name) = dongle.unwrap();
+            (path, battery, name, "2.4 GHz receiver", false, DONGLE_4K)
+        }
+        Source::Cable { pid, charging } => {
+            let (_, path, battery, name) = cable.unwrap();
+            (path, battery, name.or_else(|| mouse_name(pid)), "USB cable", charging, pid)
+        }
+    };
     let name = {
         let mut g = NAMES.lock().unwrap_or_else(|e| e.into_inner());
         let names = g.get_or_insert_with(HashMap::new);
-        if let Some(n) = name {
-            names.insert(c.path.clone(), n);
+        if let Some(n) = info_name {
+            names.insert(path.clone(), n);
         }
-        names.get(&c.path).copied().unwrap_or("Endgame Gear 4k wireless mouse")
+        names.get(&path).copied().unwrap_or_else(|| mouse_name(hw_pid).unwrap_or("Endgame Gear 4k wireless mouse"))
     };
     let base = DeviceStatus {
         key: format!("endgame:{}", hex4(DONGLE_4K)),
         name: name.into(),
         kind: DeviceKind::Mouse,
-        via: "2.4 GHz receiver".into(),
-        hw: Some((VID, DONGLE_4K)),
+        via: via.into(),
+        hw: Some((VID, hw_pid)),
+        charging,
         grace_sec: 1800,
         ..Default::default()
     };
     let s = match battery {
         Battery::Level(level) => DeviceStatus { percent: level, ..base },
-        Battery::Asleep => DeviceStatus { connected: false, ..base },
+        Battery::Asleep => DeviceStatus { connected: false, charging: false, ..base },
     };
+    for pid in MOUSE_PIDS {
+        if !config_colls(ctx, pid).is_empty() {
+            ctx.claim(VID, pid);
+        }
+    }
     ctx.add(s, VID, DONGLE_4K);
+    ctx.claim(VID, hw_pid);
 }
 
 #[cfg(test)]
@@ -163,6 +233,24 @@ mod tests {
         assert_eq!(parse_battery(&reply(0x03, &[73])), None); // still busy
         assert_eq!(parse_battery(&reply(0x01, &[150])), None);
         assert_eq!(parse_battery(&[0xA1, 0x01, 0x00]), None);
+    }
+
+    #[test]
+    fn cable_level_wins_over_asleep_dongle() {
+        assert_eq!(
+            pick_source(Some(Battery::Asleep), Some(0x1984), Some(Battery::Level(80))),
+            Some(Source::Cable { pid: 0x1984, charging: true })
+        );
+        assert_eq!(
+            pick_source(Some(Battery::Level(64)), Some(0x1984), Some(Battery::Level(80))),
+            Some(Source::Dongle)
+        );
+        assert_eq!(pick_source(Some(Battery::Asleep), None, None), Some(Source::Dongle));
+        assert_eq!(pick_source(None, None, None), None);
+        assert_eq!(
+            pick_source(None, Some(0x1984), Some(Battery::Asleep)),
+            Some(Source::Cable { pid: 0x1984, charging: false })
+        );
     }
 
     #[test]

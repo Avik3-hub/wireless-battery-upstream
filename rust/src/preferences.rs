@@ -57,6 +57,8 @@ pub struct Preferences {
     pub startup: bool,
     /// Light UI theme (flyout / chart / toasts). Default dark.
     pub light: bool,
+    /// `"auto"` follows Windows. Any other value is a language code (`en`, `pl`, …).
+    pub language: String,
     /// When `placements` is `None`, every connected display uses this (legacy “all monitors”).
     /// Only Left or Right — never Off.
     pub default_placement: DisplayPlacement,
@@ -91,6 +93,7 @@ impl Preferences {
         // Missing key → default On (and migrate older prefs that never stored this field).
         let startup = json["startup"].as_bool().unwrap_or(true);
         let light = json["light"].as_bool().unwrap_or(false);
+        let language = json["language"].as_str().map(str::trim).filter(|code| !code.is_empty()).unwrap_or("auto").to_string();
         let (default_placement, placements) = migrate_placements(&json);
         let preferences = Self {
             widget: json["widget"].as_bool().unwrap_or(true),
@@ -101,6 +104,7 @@ impl Preferences {
             low_battery: if LOW_BATTERY_CHOICES.contains(&low) { low } else { 15 },
             startup,
             light,
+            language,
             default_placement,
             placements,
         };
@@ -135,6 +139,7 @@ impl Preferences {
             "low_battery": self.low_battery,
             "startup": self.startup,
             "light": self.light,
+            "language": self.language,
             "default_side": self.default_placement.as_str(),
             "placements": placements_json,
         }).to_string());
@@ -332,6 +337,12 @@ mod tests {
         let map = placements.expect("materialized");
         assert_eq!(map.get(r"\\.\DISPLAY2"), Some(&DisplayPlacement::Left));
         assert!(map.get(r"\\.\DISPLAY1").is_none());
+    }
+
+    #[test]
+    fn language_defaults_to_auto() {
+        let preferences = Preferences::load(true);
+        assert_eq!(preferences.language, "auto");
     }
 
     #[test]

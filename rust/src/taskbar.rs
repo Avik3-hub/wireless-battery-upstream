@@ -391,6 +391,12 @@ unsafe fn run_window(demo: bool, updated: bool) {
             low_alerts: BTreeSet::new(), notified_update: None,
             presence_urgent: false, device_change_followups: 0, poll_again: false,
         }));
+        if !demo {
+            let choice = STATE.with(|state| {
+                state.borrow().as_ref().map(|state| state.preferences.language.clone()).unwrap_or_else(|| "auto".into())
+            });
+            crate::i18n::set_language(&choice);
+        }
         let Ok(window) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             CLASS, w!("Wireless Battery"), WS_POPUP, 0, 0, 0, 0,
             None, None, Some(instance.into()), None) else { return };
@@ -824,6 +830,7 @@ fn flyout_settings_state() -> flyout::SettingsState {
             widget: state.preferences.widget,
             startup: state.preferences.startup,
             light: state.preferences.light,
+            language: state.preferences.language.clone(),
             monitors,
             cascade_open_right,
             update_ready: state.update.is_some() && state.job.is_none(),
@@ -897,6 +904,7 @@ fn open_flyout_at_with_side(anchor: POINT, cascade_open_right: Option<bool>) {
                 flyout::Action::CheckUpdates => (12, 0),
                 flyout::Action::Exit => (13, 0),
                 flyout::Action::ToggleLight => (14, 0),
+                flyout::Action::SetLanguage { index } => (15, index as isize),
             };
             unsafe {
                 let _ = PostMessageW(Some(HWND(controller_raw as *mut _)), WM_FLYOUT, WPARAM(code), LPARAM(extra));
@@ -961,6 +969,26 @@ fn handle_flyout_action(window: HWND, code: usize, extra: isize) {
             flyout::on_theme_changed();
             chart::repaint_if_open();
             refresh_flyout();
+        }
+        15 => {
+            let index = extra as usize;
+            let choice = crate::i18n::language_menu_choices().get(index).map(|(code, _)| code.clone());
+            if let Some(choice) = choice {
+                let readings = STATE.with(|state| {
+                    let mut state = state.borrow_mut();
+                    let state = state.as_mut().unwrap();
+                    state.preferences.language = choice;
+                    crate::i18n::set_language(&state.preferences.language);
+                    if !state.demo { state.preferences.save(); }
+                    state.visible()
+                });
+                unsafe {
+                    sync_taskbars(&readings, true);
+                    sync_tray_icon(CONTROLLER.get());
+                }
+                chart::repaint_if_open();
+                refresh_flyout();
+            }
         }
         6 => {
             let index = (extra & 0xffff) as usize;

@@ -1,6 +1,6 @@
 //! HyperX Cloud II Core Wireless headset over its 2.4 GHz dongle (VID 03F0, PID 0995; 0795 is the
 //! second id the same headset shows, e.g. while charging), and the Cloud III Wireless, which speaks the
-//! same exchange (dongle 05B7, alternate id 0C9D, both as listed by HyperHeadset and HaloBattery).
+//! same exchange (dongle 05B7, alternate id 0C9D, cable 06B7 — same protocol as the released C# reader).
 //!
 //! Protocol as documented by HaloBattery (MIT, github.com/HeyOkay/HaloBattery,
 //! providers/hyperx_cloud3.py and docs/protocols.md: decoded from a USBPcap capture of NGENUITY in
@@ -21,11 +21,13 @@ use crate::util::Deadline;
 
 const VID: u16 = 0x03F0;
 /// (PID, entry key, name); both ids of one headset share an entry.
-const PIDS: [(u16, &str, &str); 4] = [
+const PIDS: [(u16, &str, &str); 5] = [
     (0x0995, "hyperx:cloud2core", "HyperX Cloud II Core Wireless"),
     (0x0795, "hyperx:cloud2core", "HyperX Cloud II Core Wireless"),
     (0x05B7, "hyperx:cloud3wireless", "HyperX Cloud III Wireless"),
     (0x0C9D, "hyperx:cloud3wireless", "HyperX Cloud III Wireless"),
+    // Cable identity (legacy HyperX.cs CloudIIICable); prefer charging when both answer.
+    (0x06B7, "hyperx:cloud3wireless", "HyperX Cloud III Wireless"),
 ];
 const REPORT: u8 = 0x66;
 const CMD_BATTERY: u8 = 0x89;
@@ -88,21 +90,22 @@ pub fn poll(ctx: &mut PollContext) {
         if colls.is_empty() {
             continue;
         }
+        let via = if pid == 0x06B7 { "USB cable" } else { "2.4 GHz dongle" };
         let base = DeviceStatus {
             key: key.into(),
             name: name.into(),
             kind: DeviceKind::Headset,
-            via: "2.4 GHz dongle".into(),
+            via: via.into(),
             hw: Some((VID, pid)),
             grace_sec: 60,
             ..Default::default()
         };
         match colls.iter().find_map(read) {
             Some((level, charging)) => {
-                // Both ids can answer at once while charging: one entry, the charging reading wins.
+                // Both ids can answer at once while charging: one entry, the charging/cable reading wins.
                 if let Some(o) = ctx.out.iter_mut().find(|o| o.key == key) {
-                    if charging || !o.connected {
-                        *o = DeviceStatus { percent: level, charging, hw: o.hw, ..base };
+                    if charging || pid == 0x06B7 || !o.connected {
+                        *o = DeviceStatus { percent: level, charging, hw: Some((VID, pid)), via: via.into(), ..base };
                     }
                     ctx.claim(VID, pid);
                 } else {
