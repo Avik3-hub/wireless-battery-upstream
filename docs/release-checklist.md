@@ -6,8 +6,8 @@ Golden rule: **never cause unnecessary virus warnings.** Do not publish a GitHub
 
 Produce the release binaries you will actually upload (do not rescan an intermediate build, then rebuild):
 
-- `WirelessBattery-Setup.exe`
-- `WirelessBattery-portable.zip` (scan the portable `WirelessBattery.exe` inside, matching README / release notes)
+- `WirelessBattery-Setup.exe` — main EXE + LICENSE only (**never** pack `WirelessBattery-Compat.exe` into the Inno stub; that caused Trojan heuristics and >5 VT hits)
+- `WirelessBattery-portable.zip` (main EXE + Compat + LICENSE; scan the portable `WirelessBattery.exe` inside, matching README / release notes)
 - `SHA256.txt` — **always** generate with the script below; never hand-edit or paste `Get-FileHash` output
 
 ### Generate `SHA256.txt` (required)

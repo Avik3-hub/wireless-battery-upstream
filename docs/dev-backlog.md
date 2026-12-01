@@ -2,7 +2,8 @@
 
 Use this while developing. Update when scanning links (OP + **all** comments) or landing fixes.  
 Reply copy-paste text lives in `device-support-replies-pending.md`.  
-**Release:** **v2.1.2** is latest again. **v2.1.3 withdrawn** (GitHub release + tag deleted) — Setup VT showed Trojan/generic heuristics (8/69). **Hard bar going forward:** no Trojan/malware-family labels; **≤ 5** VT detections per EXE (like v2.1.2). Fixes stay on `codex/rust-2.0.0` until a clean rebuild can ship.  
+**Release:** **v2.1.2** is latest again. **v2.1.3 withdrawn**. **Hard bar:** no Trojan labels; **≤ 5** VT detections.  
+**VT root cause (confirmed):** packing `WirelessBattery-Compat.exe` inside the Inno Setup stub triggered Avira/WithSecure `Trojan.TR/W64.MalwareX` and pushed Setup to 7–8/69. Setup **without** Compat landed **5/69**, no Trojan (same profile as v2.1.2). **Packaging fix:** Setup ships main EXE + LICENSE only; portable ZIP still includes Compat. Upgrades keep an existing Compat beside the install. Next ship waits on a passing VT of that Setup hash.  
 **Next packaging:** true single EXE — full plan in [`docs/single-exe-plan.md`](single-exe-plan.md). Target **2.2.0**. **Rejected:** embed Compat + extract to TEMP.
 
 ---

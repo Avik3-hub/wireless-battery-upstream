@@ -6,7 +6,19 @@
 AppId={{D6195BA7-D34B-43F4-96B7-A0E34ED9AEBB}
 AppName=Wireless Battery
 AppVersion={#Version}
+AppVerName=Wireless Battery {#Version}
 AppPublisher=Wireless Battery
+AppPublisherURL=https://github.com/cngksy/wireless-battery
+AppSupportURL=https://github.com/cngksy/wireless-battery/issues
+AppUpdatesURL=https://github.com/cngksy/wireless-battery/releases
+VersionInfoVersion={#Version}.0
+VersionInfoProductVersion={#Version}
+VersionInfoCompany=Wireless Battery
+VersionInfoDescription=Wireless Battery Setup
+VersionInfoProductName=Wireless Battery
+VersionInfoCopyright=GPL-3.0-or-later
+VersionInfoOriginalFileName=WirelessBattery-Setup.exe
+VersionInfoTextVersion={#Version}
 DefaultDirName={localappdata}\Programs\Wireless Battery
 DefaultGroupName=Wireless Battery
 PrivilegesRequired=lowest
@@ -16,9 +28,14 @@ OutputDir=target\release
 OutputBaseFilename=WirelessBattery-Setup
 SetupIconFile=res\WirelessBattery.ico
 UninstallDisplayIcon={app}\WirelessBattery.exe
+UninstallDisplayName=Wireless Battery
 CloseApplications=no
 RestartApplications=no
+; Uncompressed payload: avoids LZMA “ObfuscatedPoly” heuristics that flag solid/compressed Inno stubs.
+; Do not enable SignedUninstaller without a real SignTool / code-signing certificate (Inno aborts otherwise).
 Compression=none
+SolidCompression=no
+Encryption=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -27,8 +44,10 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 
 [Files]
+; Pack only the main EXE in Setup. Embedding WirelessBattery-Compat.exe beside it inside the
+; Inno stub pushed VirusTotal Trojan heuristics (Avira/WithSecure) above the project bar.
+; Portable ZIP still ships Compat; existing installs keep any already-present Compat on upgrade.
 Source: "target\release\wireless-battery.exe"; DestDir: "{app}"; DestName: "WirelessBattery.exe"; Flags: ignoreversion
-Source: "target\release\WirelessBattery-Compat.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

@@ -10,7 +10,8 @@ Never cause unnecessary virus warnings. Before every public release:
 4. Put VT report links and SHA-256 into the release notes **and** the README.
 5. Only then publish the GitHub release.
 
-Do not invent fake VT hashes for unreleased builds. Do not cut a release unless the user asked **and** the VT bar passed.
+Do not invent fake VT hashes for unreleased builds. Do not cut a release unless the user asked **and** the VT bar passed.  
+Do **not** embed `WirelessBattery-Compat.exe` in the Setup Inno stub (portable ZIP only); that was the Trojan/>5 trigger.
 
 Persistent Cursor rule: `.cursor/rules/golden-release-antivirus.mdc`  
 Full checklist and exact Defender commands: `docs/release-checklist.md`
