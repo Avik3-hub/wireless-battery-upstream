@@ -2,7 +2,7 @@
 
 Use this while developing. Update when scanning links (OP + **all** comments) or landing fixes.  
 Reply copy-paste text lives in `device-support-replies-pending.md`.  
-**Release:** **v2.1.2** is latest again. **v2.1.3 withdrawn** (GitHub release + tag deleted) — Setup VT showed Trojan/generic heuristics (8/69); do **not** republish until VT is clean of Trojan labels (code signing / packaging review). Fixes stay on `codex/rust-2.0.0`.  
+**Release:** **v2.1.2** is latest again. **v2.1.3 withdrawn** (GitHub release + tag deleted) — Setup VT showed Trojan/generic heuristics (8/69). **Hard bar going forward:** no Trojan/malware-family labels; **≤ 5** VT detections per EXE (like v2.1.2). Fixes stay on `codex/rust-2.0.0` until a clean rebuild can ship.  
 **Next packaging:** true single EXE — full plan in [`docs/single-exe-plan.md`](single-exe-plan.md). Target **2.2.0**. **Rejected:** embed Compat + extract to TEMP.
 
 ---

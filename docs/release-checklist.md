@@ -70,13 +70,19 @@ Get-MpThreatDetection | Sort-Object InitialDetectionTime -Descending | Select-Ob
 
 Optional: also scan the portable ZIP and any bundled compatibility helper included in the release package.
 
-## 3. VirusTotal (required)
+## 3. VirusTotal (required) — hard bar
 
 1. Upload **Setup** and **Portable** EXEs (or the exact files linked in notes) at https://www.virustotal.com/
 2. Wait for the analysis to finish.
 3. If a report already exists for the **exact** SHA-256, reuse that report URL.
-4. Record for each file:
+4. **Pass / fail before docs or publish** (apply to Setup and Portable separately):
+   - **No Trojan / malware family labels** (e.g. `Trojan.*`, `Malware/Win.*`, obfuscated-poly style popular threat labels).
+   - **≤ 5** security vendors flagged (same ballpark as clean historical releases such as v2.1.2 Setup ~5/68 — **not** withdrawn v2.1.3 Setup 8/69).
+   - Microsoft on VT **undetected**; local Defender already clean.
+   - Fail → stop. Do not publish, do not retarget README “latest” hashes. Rebuild / packaging / signing first; withdraw any accidental release+tag.
+5. Record for each file:
    - VirusTotal GUI link (`https://www.virustotal.com/gui/file/<sha256>`)
+   - Detection count (must be ≤ 5) and confirmation of no Trojan labels
    - SHA-256 (must match `SHA256.txt` / `Get-FileHash`)
 
 ## 4. Update release notes AND README
@@ -115,9 +121,9 @@ Use a documentation-only commit for README / notes hash updates when the release
 |------|----------------|
 | SHA256.txt | Written by `scripts/write-sha256-manifest.ps1`; `scripts/verify-sha256-manifest.ps1` exits 0 |
 | Defender | Exit code 0 on custom file scans; no new threats in `Get-MpThreatDetection` for these artifacts |
-| VirusTotal | Reports exist for exact Setup + Portable hashes |
+| VirusTotal | Reports exist for exact Setup + Portable hashes; **≤ 5** detections each; **no Trojan/malware-family labels** |
 | Docs | VT links + hashes in release notes **and** README |
-| Publish | Only after the four rows above |
+| Publish | Only after all rows above pass |
 
 ## After a device-support release
 
