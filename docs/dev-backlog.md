@@ -2,7 +2,7 @@
 
 Use this while developing. Update when scanning links (OP + **all** comments) or landing fixes.  
 Reply copy-paste text lives in `device-support-replies-pending.md`.  
-**Release:** **v2.1.3** shipping (Language + #12 PRO X 2 / OP1w cable + translations; Defender clean; VT linked).  
+**Release:** **v2.1.3** published (Language + #12 PRO X 2 / OP1w cable + translations; Defender clean; VT linked). Reddit/DM replies still need a logged-in paste (browser logged out).  
 **Next packaging:** true single EXE — full plan in [`docs/single-exe-plan.md`](single-exe-plan.md). Target **2.2.0**. **Rejected:** embed Compat + extract to TEMP.
 
 ---
@@ -27,7 +27,7 @@ Live pass: GitHub issues #1–#22 with every comment; Reddit r/windowsapps `1y1h
 
 | Who | Ask | Status |
 |-----|-----|--------|
-| **#12** pikikaki777 (2026-12-01) | (1) OP1w 4k works wireless, shows **off while charging** (2) **two** PRO X 2 LIGHTSPEED rows at 79% (`046D:0AF7` receiver + G HUB) (3) UI half Windows language / half English — wants a language setting or English default | **shipped in 2.1.3** — reply after GitHub release publish |
+| **#12** pikikaki777 (2026-12-01) | (1) OP1w 4k works wireless, shows **off while charging** (2) **two** PRO X 2 LIGHTSPEED rows at 79% (`046D:0AF7` receiver + G HUB) (3) UI half Windows language / half English — wants a language setting or English default | **shipped in 2.1.3** + GitHub reply posted |
 | **#21** NoahBK | “It works perfectly now.” | **done** — issue closed |
 | **Mrtenbelovv DM** (2026-12-01 evening) | 2.1.2: G435 appeared at **0%**, then later showed real charge; will try Keychron Link keyboard | **G435 done** (transient first-read). Keychron `3434:D030` still waiting on their keyboard report. Reply draft ready |
 

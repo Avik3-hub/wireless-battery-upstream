@@ -346,7 +346,7 @@ Please don't hesitate to write to us again—if anything comes up, we're only a 
 
 | Who | Status | When to post |
 |-----|--------|--------------|
-| #12 PRO X 2 duplicate, OP1w cable charge, Language setting | **fixed in tree**, not released | post the draft above **after** the next release |
+| #12 PRO X 2 duplicate, OP1w cable charge, Language setting | **posted** on GitHub after v2.1.3 | done |
 | #21 NoahBK | user confirmed, closed | **do not re-post** |
 | #20 #19 #18 #22 #14 | replies already on GitHub | **do not re-post** until they answer |
 | itsadmiral / Melodic / wasr_33 / Valuable-Ad5506 | 2.1.2 replies **are on Reddit** (~18h) | **do not re-post** |
