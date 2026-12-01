@@ -20,6 +20,7 @@ All monitors = All monitors
 Apr = Apr
 Asleep = Asleep
 Aug = Aug
+Automatic = Automatic
 Automatic update check is on.\n\nBatteryHub looks for a new version only when it starts (at sign-in or when you start it), not while it runs. When there is one, it asks you whether to update (or, with "Install updates silently", installs it in the background). = Automatic update check is on.\n\nBatteryHub looks for a new version only when it starts (at sign-in or when you start it), not while it runs. When there is one, it asks you whether to update (or, with "Install updates silently", installs it in the background).
 Automatically check for updates = Automatically check for updates
 Automatically start with Windows = Automatically start with Windows
@@ -295,7 +296,7 @@ The widget is hidden on that taskbar until there is room again. You can also mov
 Speaker = Speaker
 No devices found = No devices found
 PC battery = PC battery
-Start with Windows = Start with Windows
+Start with Windows = Start with Windows
 Light mode = Light mode
 Copy device report = Copy device report
 Device report is being copied, please wait a few seconds. = Device report is being copied, please wait a few seconds.

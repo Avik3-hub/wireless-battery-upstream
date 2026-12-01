@@ -231,6 +231,28 @@ pub fn windows_language() -> String {
     }
 }
 
+/// Settings → Language side list: Automatic, then every built-in / user language by name.
+pub fn language_menu_choices() -> Vec<(String, String)> {
+    let mut out = vec![("auto".to_string(), tr("Automatic"))];
+    out.extend(available());
+    out
+}
+
+/// Label for the saved choice: "Automatic", or the language's own name.
+pub fn choice_label(choice: &str) -> String {
+    language_menu_choices()
+        .into_iter()
+        .find(|(code, _)| code.eq_ignore_ascii_case(choice.trim()) || (is_auto_choice(choice) && code == "auto"))
+        .map(|(_, name)| name)
+        .unwrap_or_else(|| {
+            if is_auto_choice(choice) {
+                tr("Automatic")
+            } else {
+                choice.trim().to_string()
+            }
+        })
+}
+
 /// `true` for "" / "auto" (case-insensitive): follow the Windows display language.
 pub fn is_auto_choice(choice: &str) -> bool {
     let t = choice.trim();
@@ -524,6 +546,14 @@ mod tests {
         assert!(load("auto").is_empty());
         assert!(!load("tr").is_empty());
         assert!(!load("de").is_empty());
+    }
+
+    #[test]
+    fn language_menu_starts_with_automatic() {
+        let choices = language_menu_choices();
+        assert_eq!(choices.first().map(|(c, _)| c.as_str()), Some("auto"));
+        assert!(choices.iter().any(|(c, _)| c == "en"));
+        assert!(choices.len() > 2);
     }
 
     #[test]

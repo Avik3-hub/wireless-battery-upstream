@@ -242,6 +242,8 @@ fn normalize(name: &str) -> String {
         "ultimate 2 wireless" | "8bitdo ultimate 2 wireless for pc" => "8bitdo ultimate 2 wireless".into(),
         "g735 lightspeed" => "g735".into(),
         "arctis nova 4" | "arctis nova 4x" => "arctis nova 4".into(),
+        // Receiver names the headset "Logitech G PRO X 2 LIGHTSPEED"; G HUB shortens it.
+        "g pro x 2 lightspeed" | "pro x 2 lightspeed" => "g pro x 2 lightspeed".into(),
         _ => name.to_owned(),
     }
 }
@@ -591,5 +593,31 @@ mod tests {
         assert!(!same_physical_device(&readings[0], &readings[1]));
         collapse_duplicates(&mut readings);
         assert_eq!(readings.len(), 2);
+    }
+
+    #[test]
+    fn prox2_lightspeed_headset_ghub_and_receiver_collapse() {
+        let mut readings = vec![
+            DeviceStatus {
+                key: "centurion:0af7".into(),
+                name: "Logitech G PRO X 2 LIGHTSPEED".into(),
+                kind: DeviceKind::Headset,
+                percent: 79,
+                via: "2.4 GHz receiver".into(),
+                hw: Some((0x046D, 0x0AF7)),
+                ..Default::default()
+            },
+            DeviceStatus {
+                key: "legacy:ghub:prox2".into(),
+                name: "PRO X 2 Lightspeed Gaming Headset".into(),
+                kind: DeviceKind::Headset,
+                percent: 79,
+                via: "G HUB".into(),
+                ..Default::default()
+            },
+        ];
+        collapse_duplicates(&mut readings);
+        assert_eq!(readings.len(), 1);
+        assert!(readings[0].name.to_ascii_lowercase().contains("lightspeed"));
     }
 }

@@ -30,6 +30,7 @@ use crate::{chart, dpi, estimate, history, preferences::DisplayPlacement, setup,
 const CLASS: PCWSTR = w!("WirelessBatteryFlyout");
 const SETTINGS_CLASS: PCWSTR = w!("WirelessBatteryFlyoutSettings");
 const MONITORS_CLASS: PCWSTR = w!("WirelessBatteryFlyoutMonitors");
+const LANGUAGES_CLASS: PCWSTR = w!("WirelessBatteryFlyoutLanguages");
 const SETUP_DIALOG_CLASS: PCWSTR = w!("WirelessBatterySetupDialog");
 const SETUP_PROGRESS_CLASS: PCWSTR = w!("WirelessBatterySetupProgress");
 const SETUP_PERCENT_CLASS: PCWSTR = w!("WirelessBatterySetupPercent");
@@ -72,6 +73,7 @@ const OUTSIDE_TIMER: usize = 1;
 const SETTINGS_HOVER_TIMER: usize = 2;
 const SETTINGS_CLOSE_TIMER: usize = 3;
 const MONITORS_HOVER_TIMER: usize = 4;
+const LANGUAGES_HOVER_TIMER: usize = 5;
 const SETTINGS_HOVER_MS: u32 = 160;
 const SETTINGS_CLOSE_MS: u32 = 220;
 /// Soft feather radius (logical px) for elevated cards.
@@ -98,6 +100,8 @@ pub enum Action {
     ToggleWidget,
     /// Per-monitor strip placement (Left / Right / Off).
     SetMonitorPlacement { index: u16, place: DisplayPlacement },
+    /// Settings → Language side list (index into [`wireless_battery::i18n::language_menu_choices`]).
+    SetLanguage { index: u16 },
     /// Toggle taskbar-strip visibility for this device key (persisted in preferences.hidden).
     ToggleVisibility(String),
     /// Persist a custom display name (empty string clears the override).
@@ -124,6 +128,8 @@ pub struct SettingsState {
     pub widget: bool,
     pub startup: bool,
     pub light: bool,
+    /// Saved language choice: `"auto"` or a language code.
+    pub language: String,
     pub monitors: Vec<MonitorChoice>,
     /// Open cascades to the right of the parent (strip is on the left of its monitor).
     pub cascade_open_right: bool,
@@ -203,6 +209,7 @@ enum SettingsItem {
     ToggleWidget,
     ToggleStartup,
     ToggleLight,
+    ShowLanguage,
     CycleLowBattery,
     CopyDeviceReport,
     CheckUpdates,
@@ -210,6 +217,8 @@ enum SettingsItem {
     Exit,
     /// Grid cell: monitor row × Left / Right / Off.
     MonitorPlace { index: u16, place: DisplayPlacement },
+    /// Side list: Automatic / language name.
+    LanguagePick { index: u16 },
 }
 
 #[derive(Clone)]
@@ -227,10 +236,12 @@ thread_local! {
     static WINDOW: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static SETTINGS_HWND: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static MONITORS_HWND: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+    static LANGUAGES_HWND: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static DPI: Cell<i32> = const { Cell::new(96) };
     static HITS: Cell<Vec<RowHit>> = const { Cell::new(Vec::new()) };
     static SETTINGS_HITS: Cell<Vec<SettingsHit>> = const { Cell::new(Vec::new()) };
     static MONITOR_HITS: Cell<Vec<SettingsHit>> = const { Cell::new(Vec::new()) };
+    static LANGUAGE_HITS: Cell<Vec<SettingsHit>> = const { Cell::new(Vec::new()) };
     static CHART_HITS: Cell<Vec<ChartHit>> = const { Cell::new(Vec::new()) };
     static ACTION_TX: Cell<Option<mpsc::Sender<Action>>> = const { Cell::new(None) };
     static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
@@ -239,8 +250,10 @@ thread_local! {
     static HOVER: Cell<usize> = const { Cell::new(usize::MAX) };
     static SETTINGS_HOVER: Cell<usize> = const { Cell::new(usize::MAX) };
     static MONITOR_HOVER: Cell<usize> = const { Cell::new(usize::MAX) };
+    static LANGUAGE_HOVER: Cell<usize> = const { Cell::new(usize::MAX) };
     static SETTINGS_ARMED: Cell<bool> = const { Cell::new(false) };
     static SETTINGS_ROW_TOP: Cell<i32> = const { Cell::new(0) };
+    static LANGUAGE_ROW_TOP: Cell<i32> = const { Cell::new(0) };
     static SETTINGS_EXPANDED: Cell<bool> = const { Cell::new(false) };
     static EDIT: RefCell<Option<EditState>> = const { RefCell::new(None) };
     static EDIT_PREV: Cell<isize> = const { Cell::new(0) };
@@ -267,6 +280,15 @@ fn monitors_is_open() -> bool {
     !hwnd.is_invalid() && unsafe { IsWindow(Some(hwnd)).as_bool() }
 }
 
+fn languages_is_open() -> bool {
+    let hwnd = LANGUAGES_HWND.get();
+    !hwnd.is_invalid() && unsafe { IsWindow(Some(hwnd)).as_bool() }
+}
+
+fn cascade_is_open() -> bool {
+    monitors_is_open() || languages_is_open()
+}
+
 fn destroy_tip() {
     let tip = TIP.get();
     if !tip.is_invalid() {
@@ -283,15 +305,32 @@ fn close_monitors_panel() {
     }
     MONITOR_HOVER.set(usize::MAX);
     MONITOR_HITS.set(Vec::new());
-    SETTINGS_EXPANDED.set(false);
+    if !languages_is_open() {
+        SETTINGS_EXPANDED.set(false);
+    }
+}
+
+fn close_languages_panel() {
+    let hwnd = LANGUAGES_HWND.get();
+    if !hwnd.is_invalid() {
+        unsafe { let _ = DestroyWindow(hwnd); }
+        LANGUAGES_HWND.set(HWND(std::ptr::null_mut()));
+    }
+    LANGUAGE_HOVER.set(usize::MAX);
+    LANGUAGE_HITS.set(Vec::new());
+    if !monitors_is_open() {
+        SETTINGS_EXPANDED.set(false);
+    }
 }
 
 fn close_settings_panel() {
     close_monitors_panel();
+    close_languages_panel();
     let hwnd = SETTINGS_HWND.get();
     if !hwnd.is_invalid() {
         unsafe {
             let _ = KillTimer(Some(hwnd), MONITORS_HOVER_TIMER);
+            let _ = KillTimer(Some(hwnd), LANGUAGES_HOVER_TIMER);
             let _ = DestroyWindow(hwnd);
         }
         SETTINGS_HWND.set(HWND(std::ptr::null_mut()));
@@ -401,6 +440,19 @@ fn open(
             ..Default::default()
         };
         let _ = RegisterClassExW(&monitors_class);
+        let languages_class = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW,
+            lpfnWndProc: Some(languages_proc),
+            hInstance: instance.map(|h| h.into()).unwrap_or_default(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hIcon: brand,
+            hIconSm: brand,
+            hbrBackground: bg,
+            lpszClassName: LANGUAGES_CLASS,
+            ..Default::default()
+        };
+        let _ = RegisterClassExW(&languages_class);
         // Strip anchor monitor — not the 0×0 controller HWND (wrong display on multi-mon).
         let dpi = dpi::effective_at_point(anchor);
         DPI.set(dpi);
@@ -732,9 +784,9 @@ fn draw_soft_edge(hdc: HDC, client: RECT) {
 }
 
 fn settings_panel_height() -> i32 {
-    // Widget/monitors/startup/light/low-battery + Copy report / Updates / Exit — monitors in a side panel.
+    // Widget/monitors/startup/light/language/low-battery + Copy report / Updates / Exit.
     // Rows sit flush with the panel edges (no extra top/bottom pad).
-    8 * s(ACTION)
+    9 * s(ACTION)
 }
 
 fn monitors_panel_height(monitor_count: usize) -> i32 {
@@ -746,6 +798,14 @@ fn monitors_panel_width() -> i32 {
     // Label column + three equal place cells (min) + trailing inset.
     // Keep at least as wide as the prior cascade so the panel does not shrink.
     (s(PLACE_LABEL_MIN) + s(PLACE_CELL_W) * 3 + s(PLACE_RIGHT_PAD)).max(s(SETTINGS_WIDTH + 36))
+}
+
+fn languages_panel_height(choice_count: usize) -> i32 {
+    choice_count.max(1) as i32 * s(ACTION)
+}
+
+fn languages_panel_width() -> i32 {
+    s(SETTINGS_WIDTH)
 }
 
 fn paint(window: HWND, readings: &[DeviceStatus], hidden: &BTreeSet<String>, low_battery: i32, _settings: &SettingsState) {
@@ -1533,7 +1593,7 @@ fn destroy_edit(_emit_cancel: bool) {
     if !parent.is_invalid() {
         unsafe {
             let _ = InvalidateRect(Some(parent), None, false);
-            if !settings_is_open() && !monitors_is_open() {
+            if !settings_is_open() && !cascade_is_open() {
                 let _ = SetCapture(parent);
             }
         }
@@ -1766,7 +1826,7 @@ fn finish_row_drag(window: HWND) -> Option<String> {
     }
     unsafe {
         let _ = InvalidateRect(Some(window), None, false);
-        if !settings_is_open() && !monitors_is_open() && !editing() {
+        if !settings_is_open() && !cascade_is_open() && !editing() {
             let _ = SetCapture(window);
         }
     }
@@ -1786,6 +1846,7 @@ fn point_inside_ui(screen: POINT) -> bool {
     point_in_hwnd(WINDOW.get(), screen)
         || point_in_hwnd(SETTINGS_HWND.get(), screen)
         || point_in_hwnd(MONITORS_HWND.get(), screen)
+        || point_in_hwnd(LANGUAGES_HWND.get(), screen)
 }
 
 fn modal_keep_open() -> bool {
@@ -1929,6 +1990,7 @@ fn open_settings_panel() {
 
 fn open_monitors_panel() {
     if monitors_is_open() { return }
+    close_languages_panel();
     let settings = SETTINGS_HWND.get();
     if settings.is_invalid() { return }
     let Some(view) = VIEW.with(|v| v.borrow().clone()) else { return };
@@ -1970,6 +2032,53 @@ fn toggle_monitors_panel() {
         }
     } else {
         open_monitors_panel();
+    }
+}
+
+fn open_languages_panel() {
+    if languages_is_open() { return }
+    close_monitors_panel();
+    let settings = SETTINGS_HWND.get();
+    if settings.is_invalid() { return }
+    let choices = wireless_battery::i18n::language_menu_choices();
+    unsafe {
+        if GetCapture() == WINDOW.get() { let _ = ReleaseCapture(); }
+        let mut parent_rect = RECT::default();
+        if GetWindowRect(settings, &mut parent_rect).is_err() { return }
+        let mut anchor = POINT { x: 0, y: LANGUAGE_ROW_TOP.get() };
+        let _ = ClientToScreen(settings, &mut anchor);
+        let client_w = languages_panel_width();
+        let client_h = languages_panel_height(choices.len());
+        let mut outer = RECT { left: 0, top: 0, right: client_w, bottom: client_h };
+        let _ = AdjustWindowRectEx(&mut outer, WS_POPUP, false, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE);
+        let width = outer.right - outer.left;
+        let height = outer.bottom - outer.top;
+        let (x, y) = place_beside(parent_rect, width, height, anchor.y, cascade_prefer_right());
+        let instance = GetModuleHandleW(None).ok();
+        let Ok(window) = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+            LANGUAGES_CLASS, None, WS_POPUP,
+            x, y, width, height,
+            Some(settings), None, instance.map(|h| h.into()), None,
+        ) else { return };
+        LANGUAGES_HWND.set(window);
+        SETTINGS_EXPANDED.set(true);
+        let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+        let _ = SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        let _ = InvalidateRect(Some(window), None, false);
+        let _ = InvalidateRect(Some(settings), None, false);
+    }
+}
+
+fn toggle_languages_panel() {
+    if languages_is_open() {
+        close_languages_panel();
+        let settings = SETTINGS_HWND.get();
+        if !settings.is_invalid() {
+            unsafe { let _ = InvalidateRect(Some(settings), None, false); }
+        }
+    } else {
+        open_languages_panel();
     }
 }
 
@@ -2024,6 +2133,7 @@ fn paint_settings(window: HWND) {
             (SettingsItem::ToggleLight, tr("Light mode"), settings.light, false, true, true, false),
             (SettingsItem::CycleLowBattery, low_label, false, false, false, true, true),
             (SettingsItem::CopyDeviceReport, tr("Copy device report"), false, false, false, !settings.busy, false),
+            (SettingsItem::ShowLanguage, tr("Language"), false, true, false, true, false),
             (SettingsItem::CheckUpdates, update_label, false, false, false, !settings.busy, false),
             (SettingsItem::Exit, tr("Exit"), false, false, false, true, false),
         ];
@@ -2035,13 +2145,21 @@ fn paint_settings(window: HWND) {
         );
         let cascade_right = settings.cascade_open_right;
         for (index, (item, label, checked, expandable, is_check, enabled, accent)) in rows.into_iter().enumerate() {
+            if matches!(item, SettingsItem::ShowLanguage) {
+                LANGUAGE_ROW_TOP.set(y);
+            }
             if hover == index && enabled {
                 fill_hover(memory, y, s(ACTION), client.right);
             }
             if is_check || expandable {
+                let side_open = match item {
+                    SettingsItem::ShowWidgetOn => monitors_is_open(),
+                    SettingsItem::ShowLanguage => languages_is_open(),
+                    _ => false,
+                };
                 draw_settings_row(
                     memory, body, y, &label, checked, expandable, client.right,
-                    monitors_is_open(), cascade_right, check_x,
+                    side_open, cascade_right, check_x,
                 );
             } else {
                 let _ = SelectObject(memory, body.into());
@@ -2151,6 +2269,7 @@ fn apply_settings_item(item: SettingsItem) {
     let busy = VIEW.with(|v| v.borrow().as_ref().map(|view| view.settings.busy).unwrap_or(false));
     match item {
         SettingsItem::ShowWidgetOn => toggle_monitors_panel(),
+        SettingsItem::ShowLanguage => toggle_languages_panel(),
         SettingsItem::ToggleWidget => emit(Action::ToggleWidget),
         SettingsItem::ToggleStartup => emit(Action::ToggleStartup),
         SettingsItem::ToggleLight => emit(Action::ToggleLight),
@@ -2170,6 +2289,9 @@ fn apply_settings_item(item: SettingsItem) {
         SettingsItem::MonitorPlace { index, place } => {
             emit(Action::SetMonitorPlacement { index, place });
         }
+        SettingsItem::LanguagePick { index } => {
+            emit(Action::SetLanguage { index });
+        }
         SettingsItem::CopyDeviceReport | SettingsItem::CheckUpdates => {}
     }
 }
@@ -2177,25 +2299,51 @@ fn update_settings_hover(window: HWND, y: i32) {
     let hits = SETTINGS_HITS.take();
     let next = hits.iter().position(|hit| y >= hit.top && y < hit.bottom).unwrap_or(usize::MAX);
     let on_show_widget = hits.get(next).is_some_and(|hit| matches!(hit.item, SettingsItem::ShowWidgetOn));
+    let on_language = hits.get(next).is_some_and(|hit| matches!(hit.item, SettingsItem::ShowLanguage));
     SETTINGS_HITS.set(hits);
     if SETTINGS_HOVER.get() != next {
         SETTINGS_HOVER.set(next);
         unsafe { let _ = InvalidateRect(Some(window), None, false); }
     }
     unsafe {
+        let parent = WINDOW.get();
         if on_show_widget {
-            let parent = WINDOW.get();
             if !parent.is_invalid() { let _ = KillTimer(Some(parent), SETTINGS_CLOSE_TIMER); }
+            let _ = KillTimer(Some(window), LANGUAGES_HOVER_TIMER);
+            if !point_in_hwnd(LANGUAGES_HWND.get(), {
+                let mut cursor = POINT::default();
+                let _ = GetCursorPos(&mut cursor);
+                cursor
+            }) {
+                close_languages_panel();
+            }
             if !monitors_is_open() {
                 let _ = SetTimer(Some(window), MONITORS_HOVER_TIMER, SETTINGS_HOVER_MS, None);
             }
+        } else if on_language {
+            if !parent.is_invalid() { let _ = KillTimer(Some(parent), SETTINGS_CLOSE_TIMER); }
+            let _ = KillTimer(Some(window), MONITORS_HOVER_TIMER);
+            if !point_in_hwnd(MONITORS_HWND.get(), {
+                let mut cursor = POINT::default();
+                let _ = GetCursorPos(&mut cursor);
+                cursor
+            }) {
+                close_monitors_panel();
+            }
+            if !languages_is_open() {
+                let _ = SetTimer(Some(window), LANGUAGES_HOVER_TIMER, SETTINGS_HOVER_MS, None);
+            }
         } else {
             let _ = KillTimer(Some(window), MONITORS_HOVER_TIMER);
-            // Leaving "Show widget on" toward other rows closes the side panel,
-            // unless the cursor is already on the monitors cascade.
+            let _ = KillTimer(Some(window), LANGUAGES_HOVER_TIMER);
             let mut cursor = POINT::default();
-            if GetCursorPos(&mut cursor).is_ok() && !point_in_hwnd(MONITORS_HWND.get(), cursor) {
-                close_monitors_panel();
+            if GetCursorPos(&mut cursor).is_ok() {
+                if !point_in_hwnd(MONITORS_HWND.get(), cursor) {
+                    close_monitors_panel();
+                }
+                if !point_in_hwnd(LANGUAGES_HWND.get(), cursor) {
+                    close_languages_panel();
+                }
                 let _ = InvalidateRect(Some(window), None, false);
             }
         }
@@ -2228,13 +2376,27 @@ unsafe extern "system" fn settings_proc(window: HWND, message: u32, wparam: WPAR
             }
             WM_TIMER if wparam.0 == MONITORS_HOVER_TIMER => {
                 let _ = KillTimer(Some(window), MONITORS_HOVER_TIMER);
-                if SETTINGS_HOVER.get() == 0 {
+                let hits = SETTINGS_HITS.take();
+                let on_show = hits.get(SETTINGS_HOVER.get()).is_some_and(|hit| matches!(hit.item, SettingsItem::ShowWidgetOn));
+                SETTINGS_HITS.set(hits);
+                if on_show {
                     open_monitors_panel();
+                }
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == LANGUAGES_HOVER_TIMER => {
+                let _ = KillTimer(Some(window), LANGUAGES_HOVER_TIMER);
+                let hits = SETTINGS_HITS.take();
+                let on_language = hits.get(SETTINGS_HOVER.get()).is_some_and(|hit| matches!(hit.item, SettingsItem::ShowLanguage));
+                SETTINGS_HITS.set(hits);
+                if on_language {
+                    open_languages_panel();
                 }
                 LRESULT(0)
             }
             WM_MOUSELEAVE => {
                 let _ = KillTimer(Some(window), MONITORS_HOVER_TIMER);
+                let _ = KillTimer(Some(window), LANGUAGES_HOVER_TIMER);
                 SETTINGS_HOVER.set(usize::MAX);
                 let _ = InvalidateRect(Some(window), None, false);
                 let parent = WINDOW.get();
@@ -2252,10 +2414,12 @@ unsafe extern "system" fn settings_proc(window: HWND, message: u32, wparam: WPAR
             }
             WM_DESTROY => {
                 let _ = KillTimer(Some(window), MONITORS_HOVER_TIMER);
+                let _ = KillTimer(Some(window), LANGUAGES_HOVER_TIMER);
                 if SETTINGS_HWND.get() == window {
                     SETTINGS_HWND.set(HWND(std::ptr::null_mut()));
                 }
                 close_monitors_panel();
+                close_languages_panel();
                 SETTINGS_HOVER.set(usize::MAX);
                 SETTINGS_HITS.set(Vec::new());
                 LRESULT(0)
@@ -2514,7 +2678,153 @@ unsafe extern "system" fn monitors_proc(window: HWND, message: u32, wparam: WPAR
                 }
                 MONITOR_HOVER.set(usize::MAX);
                 MONITOR_HITS.set(Vec::new());
-                SETTINGS_EXPANDED.set(false);
+                if !languages_is_open() {
+                    SETTINGS_EXPANDED.set(false);
+                }
+                let settings = SETTINGS_HWND.get();
+                if !settings.is_invalid() {
+                    let _ = InvalidateRect(Some(settings), None, false);
+                }
+                LRESULT(0)
+            }
+            WM_ERASEBKGND => LRESULT(1),
+            _ => DefWindowProcW(window, message, wparam, lparam),
+        }
+    }
+}
+
+fn paint_languages(window: HWND) {
+    let Some(view) = VIEW.with(|v| v.borrow().clone()) else { return };
+    let selected = view.settings.language.clone();
+    let choices = wireless_battery::i18n::language_menu_choices();
+    unsafe {
+        let mut client = RECT::default();
+        if GetClientRect(window, &mut client).is_err() { return }
+        let hdc = GetDC(Some(window));
+        let memory = CreateCompatibleDC(Some(hdc));
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: client.right,
+                biHeight: -client.bottom,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let Ok(bitmap) = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            let _ = ReleaseDC(Some(window), hdc);
+            return;
+        };
+        let previous = SelectObject(memory, bitmap.into());
+        let bg = CreateSolidBrush(COLORREF(theme().bg));
+        let _ = FillRect(memory, &client, bg);
+        let _ = DeleteObject(bg.into());
+        let body = ui_fonts::ui_regular(-s(13));
+        SetBkMode(memory, TRANSPARENT);
+        let mut hits = Vec::new();
+        let hover = LANGUAGE_HOVER.get();
+        let check_x = check_column_x(memory, body, choices.iter().map(|(_, name)| name.as_str()));
+        for (index, (code, name)) in choices.into_iter().enumerate() {
+            let y = index as i32 * s(ACTION);
+            let active = code.eq_ignore_ascii_case(selected.trim())
+                || (code == "auto" && wireless_battery::i18n::is_auto_choice(&selected));
+            if hover == index {
+                fill_hover(memory, y, s(ACTION), client.right);
+            } else if active {
+                fill_cell(memory, 0, y, client.right, y + s(ACTION), theme().selected);
+            }
+            draw_settings_row(
+                memory, body, y, &name, active, false, client.right,
+                false, false, check_x,
+            );
+            hits.push(SettingsHit {
+                top: y,
+                bottom: y + s(ACTION),
+                left: 0,
+                right: 0,
+                item: SettingsItem::LanguagePick { index: index as u16 },
+                expandable: false,
+            });
+        }
+        LANGUAGE_HITS.set(hits);
+        let _ = BitBlt(hdc, 0, 0, client.right, client.bottom, Some(memory), 0, 0, SRCCOPY);
+        let _ = SelectObject(memory, previous);
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteObject(body.into());
+        let _ = DeleteDC(memory);
+        let _ = ReleaseDC(Some(window), hdc);
+    }
+}
+
+fn languages_hit_at(y: i32) -> Option<SettingsHit> {
+    let hits = LANGUAGE_HITS.take();
+    let hit = hits.iter().find(|hit| y >= hit.top && y < hit.bottom).cloned();
+    LANGUAGE_HITS.set(hits);
+    hit
+}
+
+fn update_languages_hover(window: HWND, y: i32) {
+    let hits = LANGUAGE_HITS.take();
+    let next = hits.iter().position(|hit| y >= hit.top && y < hit.bottom).unwrap_or(usize::MAX);
+    LANGUAGE_HITS.set(hits);
+    if LANGUAGE_HOVER.get() == next { return }
+    LANGUAGE_HOVER.set(next);
+    unsafe { let _ = InvalidateRect(Some(window), None, false); }
+}
+
+unsafe extern "system" fn languages_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe {
+        match message {
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let _ = BeginPaint(window, &mut ps);
+                paint_languages(window);
+                let _ = EndPaint(window, &ps);
+                LRESULT(0)
+            }
+            WM_MOUSEMOVE => {
+                let point = client_point(lparam);
+                let mut track = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: window,
+                    dwHoverTime: 0,
+                };
+                let _ = TrackMouseEvent(&mut track);
+                let parent = WINDOW.get();
+                if !parent.is_invalid() { let _ = KillTimer(Some(parent), SETTINGS_CLOSE_TIMER); }
+                update_languages_hover(window, point.y);
+                LRESULT(0)
+            }
+            WM_MOUSELEAVE => {
+                LANGUAGE_HOVER.set(usize::MAX);
+                let _ = InvalidateRect(Some(window), None, false);
+                let parent = WINDOW.get();
+                if !parent.is_invalid() {
+                    let _ = SetTimer(Some(parent), SETTINGS_CLOSE_TIMER, SETTINGS_CLOSE_MS, None);
+                }
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                let point = client_point(lparam);
+                if let Some(hit) = languages_hit_at(point.y) {
+                    apply_settings_item(hit.item);
+                }
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                if LANGUAGES_HWND.get() == window {
+                    LANGUAGES_HWND.set(HWND(std::ptr::null_mut()));
+                }
+                LANGUAGE_HOVER.set(usize::MAX);
+                LANGUAGE_HITS.set(Vec::new());
+                if !monitors_is_open() {
+                    SETTINGS_EXPANDED.set(false);
+                }
                 let settings = SETTINGS_HWND.get();
                 if !settings.is_invalid() {
                     let _ = InvalidateRect(Some(settings), None, false);
@@ -2576,7 +2886,8 @@ unsafe extern "system" fn flyout_proc(window: HWND, message: u32, wparam: WPARAM
                 if !point_inside_ui(cursor)
                     || (!on_settings_row
                         && !point_in_hwnd(SETTINGS_HWND.get(), cursor)
-                        && !point_in_hwnd(MONITORS_HWND.get(), cursor))
+                        && !point_in_hwnd(MONITORS_HWND.get(), cursor)
+                        && !point_in_hwnd(LANGUAGES_HWND.get(), cursor))
                 {
                     close_settings_panel();
                 }
@@ -2741,7 +3052,7 @@ unsafe extern "system" fn flyout_proc(window: HWND, message: u32, wparam: WPARAM
                                     LRESULT(0)
                                 } else if row.eye.is_some_and(|r| point_in_rect(point, r)) {
                                     emit(Action::ToggleVisibility(click_key));
-                                    if !settings_is_open() && !monitors_is_open() {
+                                    if !settings_is_open() && !cascade_is_open() {
                                         let _ = SetCapture(window);
                                     }
                                     LRESULT(0)
@@ -2778,7 +3089,7 @@ unsafe extern "system" fn flyout_proc(window: HWND, message: u32, wparam: WPARAM
                         } else if row.eye.is_some_and(|eye| point_in_rect(point, eye)) {
                             if let Some(key) = row.device_key {
                                 emit(Action::ToggleVisibility(key));
-                                if !settings_is_open() && !monitors_is_open() {
+                                if !settings_is_open() && !cascade_is_open() {
                                     let _ = SetCapture(window);
                                 }
                             }
@@ -2796,13 +3107,14 @@ unsafe extern "system" fn flyout_proc(window: HWND, message: u32, wparam: WPARAM
                                     | Action::ToggleLight
                                     | Action::ToggleWidget
                                     | Action::SetMonitorPlacement { .. }
+                                    | Action::SetLanguage { .. }
                                     | Action::ToggleVisibility(_)
                                     | Action::RenameDevice { .. }
                                     | Action::Reorder(_)
                             );
                             emit(action);
                             if keep_open {
-                                if !settings_is_open() && !monitors_is_open() {
+                                if !settings_is_open() && !cascade_is_open() {
                                     let _ = SetCapture(window);
                                 }
                             } else {
@@ -4059,6 +4371,20 @@ pub fn refresh_if_open(
         }
         if monitors_is_open() {
             let _ = InvalidateRect(Some(MONITORS_HWND.get()), None, false);
+        }
+        if languages_is_open() {
+            let languages = LANGUAGES_HWND.get();
+            let choices = wireless_battery::i18n::language_menu_choices();
+            let client_w = languages_panel_width();
+            let client_h = languages_panel_height(choices.len());
+            let mut outer = RECT { left: 0, top: 0, right: client_w, bottom: client_h };
+            let _ = AdjustWindowRectEx(&mut outer, WS_POPUP, false, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE);
+            let _ = SetWindowPos(
+                languages, None, 0, 0,
+                outer.right - outer.left, outer.bottom - outer.top,
+                SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER,
+            );
+            let _ = InvalidateRect(Some(languages), None, false);
         }
     }
 }

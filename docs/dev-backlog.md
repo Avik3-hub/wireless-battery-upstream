@@ -2,7 +2,48 @@
 
 Use this while developing. Update when scanning links (OP + **all** comments) or landing fixes.  
 Reply copy-paste text lives in `device-support-replies-pending.md`.  
-**Release:** user asked to ship **v2.1.2** (Defender + real SHA-256; VirusTotal left to maintainer).
+**Release:** **v2.1.3** shipping (Language + #12 PRO X 2 / OP1w cable + translations; Defender clean; VT linked).  
+**Next packaging:** true single EXE — full plan in [`docs/single-exe-plan.md`](single-exe-plan.md). Target **2.2.0**. **Rejected:** embed Compat + extract to TEMP.
+
+---
+
+## Next release goal — single EXE (kill Compat)
+
+| Goal | Detail | Status |
+|------|--------|--------|
+| One program | Setup + portable ship `WirelessBattery.exe` (+ license) only | **planned** |
+| No Compat process | Port G HUB + remaining Compat-only HID into Rust; remove `run_legacy` sibling spawn | **planned** |
+| Rejected approach | Embed Compat bytes and extract helper to TEMP / beside EXE | **rejected** |
+| First ports | (1) G HUB `:9010` WS (2) Cloud III `06B7` (3) 8BitDo Ultimate 2C (4) CompX catch-all audit | **queued** |
+| Gate | Hardcore matrix in `single-exe-plan.md`; Defender + real VT before publish | **not started** |
+
+---
+
+## Forum scan 2026-12-01 (evening)
+
+Live pass: GitHub issues #1–#22 with every comment; Reddit r/windowsapps `1y1hpy3` (nested, including collapsed); r/coolgithubprojects `1y6gu3i`; r/CodingTR `1y6gmw0`; Donanım Arşivi `1273709` and the other-app thread `1273232`.
+
+### New since the morning audit
+
+| Who | Ask | Status |
+|-----|-----|--------|
+| **#12** pikikaki777 (2026-12-01) | (1) OP1w 4k works wireless, shows **off while charging** (2) **two** PRO X 2 LIGHTSPEED rows at 79% (`046D:0AF7` receiver + G HUB) (3) UI half Windows language / half English — wants a language setting or English default | **shipped in 2.1.3** — reply after GitHub release publish |
+| **#21** NoahBK | “It works perfectly now.” | **done** — issue closed |
+| **Mrtenbelovv DM** (2026-12-01 evening) | 2.1.2: G435 appeared at **0%**, then later showed real charge; will try Keychron Link keyboard | **G435 done** (transient first-read). Keychron `3434:D030` still waiting on their keyboard report. Reply draft ready |
+
+### Already posted, waiting on them
+
+| Who | State |
+|-----|--------|
+| #18 #19 #20 #22 #14 | Maintainer replies are on GitHub. No user follow-up yet |
+| itsadmiral, MelodicMycologist484, wasr_33, Valuable-Ad5506 | 2.1.2 replies are on the Reddit thread (about 18h ago) |
+| ServeNo3137 | Portuguese 2.0.0 M913 verify reply is up (2d). No user follow-up. Short 2.1.2 nudge in the paste pack is **not** posted |
+| lolloberga | Redmi Buds + doubled keyboard/mouse later confirmed working. Done |
+| xFxem / furkangorur | No posts after the Turkish reply on `1273709` |
+| NULLKOMMA_0 | No new comment. Last note: switched to Ferloom’s BatteryHub (RAM / tray icons). Transparency + icon-hover left out of scope |
+| CodingTR Impressive-Cry2839 | Praise + code-signing suggestion only. No device. No reply |
+
+`1273232` is Jon Snow’s thread for the **other** app (krisgfx). Fevell Z1 / Throne Raito / “keyboard not shown” there are not Wireless Battery reports.
 
 ---
 
@@ -105,10 +146,11 @@ Sources this pass: all **OPEN** GH (#18–#22) full bodies; closed #13/#14/#17/#
 | # | Who | Ask (incl. comments) | Status |
 |---|-----|----------------------|--------|
 | 18 | Josh-Twist | AULA F108ProV2C sticky 80% when hub closed; cable `38A6:273A` | Need hub-open vs hub-closed Copy device reports; cannot invent reject-80 |
-| 19 | Levandowsci | Barracuda 2.4G | Fixed in tree — reply after release |
-| 20 | sqwi-ty | G435 LIGHTSPEED | Fixed in tree — reply after release |
-| 21 | NoahBK | ATK F1 PRO dual tray rows | Fixed in tree — reply after release |
-| 22 | theuz14 | Baseus AeQur GH02 `10D6:4802` | Need capture / protocol; draft ready |
+| 12 closed | pikikaki777 | OP1w 4k off while charging; PRO X 2 LIGHTSPEED duplicate (`0AF7` + G HUB); mixed UI language | All three **fixed in tree** (next release). Cable B4 when the dongle is asleep. Settings → Language side list. Chart strings translated |
+| 19 | Levandowsci | Barracuda 2.4G | Reply posted — waiting on retest |
+| 20 | sqwi-ty | G435 LIGHTSPEED | Reply posted — waiting on retest |
+| 21 | NoahBK | ATK F1 PRO dual tray rows | **Verified** — “works perfectly”, closed |
+| 22 | theuz14 | Baseus AeQur GH02 `10D6:4802` | Need-data reply posted — waiting on capture |
 | 13 closed | vuongbrian59-wq | BlackShark OK after manual DL; in-app update SHA error | SHA fixed in tree; optional thanks after release |
 | 14 closed | Piro771 | Aerox 90% vs 85% | Fix in 2.1.0+; nudge verify on 2.1.1 |
 
@@ -126,7 +168,7 @@ Sources this pass: all **OPEN** GH (#18–#22) full bodies; closed #13/#14/#17/#
 | Representative_Fan87 | Model O 2 PRO | Already replied need capture — wait |
 | Zealousideal_Pear964 | DeathAdder V3 HS | Already replied verify — wait |
 | Valuable-Ad5506 | Vaxee E1 4K + Keychron K8 Pro | Need follow-up after report — not posted |
-| Mrtenbelovv DM | G435 + Keychron Link | G435 fixed in tree; Link limited; DM not replied |
+| Mrtenbelovv DM | G435 + Keychron Link | G435 **confirmed** on 2.1.2 (0% then OK). Keychron keyboard pending. Reply draft ready |
 | Forum xFxem | G930 / Claws / tray % | TR reply already posted |
 | Forum furkangorur | Basilisk X / MX Keys | TR reply already posted |
 
@@ -138,6 +180,8 @@ Sources this pass: all **OPEN** GH (#18–#22) full bodies; closed #13/#14/#17/#
 - Orbital / Model O `2035` / Vaxee E1 / H510+King Ultra / Baseus — no safe frame  
 - Synapse process scraping — no (AV); use HID  
 - ~~Logitech multi-mouse~~ — same-unit / same-model dual-path collapse in tree; SUPERSTRIKE and Superlight stay distinct SKUs
+- OP1w 4k while charging — same B4 read on the mouse's own USB PID when the dongle reports asleep. No invented charging byte. Retest on the next release
+- PRO X 2 LIGHTSPEED headset G HUB + receiver — collapsed in tree (`g pro x 2 lightspeed`)
 
 ---
 

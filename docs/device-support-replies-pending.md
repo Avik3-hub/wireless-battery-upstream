@@ -314,17 +314,49 @@ Please don't hesitate to write to us again—if anything comes up, we're only a 
 
 ---
 
-## POST AFTER RELEASE — Reddit DM Mrtenbelovv (G435 + Keychron Link)
+## Reddit DM Mrtenbelovv — reply (G435 confirmed; Keychron pending)
 
 Dear u/Mrtenbelovv,
 
-Thank you for sharing the report and helping us improve the application. Your feedback helps us make device support more dependable.
+Great to hear the G435 showed up on **2.1.2**, and thanks for the follow-up that the real charge appeared after a short while. The first read on that dongle can briefly look empty while the radio wakes; later polls settle on the real %. If **0%** sticks for more than a couple of minutes again, another **Copy device report** at that moment would help.
 
-**G435 LIGHTSPEED:** fixed in **2.1.2** (first-discovery when the audio gate is busy). Please **Check for updates**, then retest unplugged and charging.
-
-**Keychron Link:** still limited—stock setups often only expose battery over Bluetooth. Please send **Copy device report** for `3434:D030` while Link/Keychron software shows a %, if any.
+Whenever you try the keyboard on **Keychron Link** (`3434:D030`), please send **Copy device report** while Link / Keychron software shows a battery % (if it does). Stock Link setups often only expose battery over Bluetooth, so that report tells us what is left on the USB path.
 
 Please don't hesitate to write to us again—if anything comes up, we're only a message away. Have fun!
+
+---
+
+## POST AFTER NEXT RELEASE — GitHub #12 @pikikaki777 (PRO X 2, OP1w charge, language)
+
+Dear [@pikikaki777](https://github.com/pikikaki777),
+
+Thank you for the 2.1.2 report and for confirming the OP1w 4k reads while it is wireless.
+
+**PRO X 2 LIGHTSPEED:** the receiver row and the G HUB row were the same headset (`046D:0AF7`). They now collapse to one tray line. Please **Check for updates** for **2.1.3** and confirm you only see one headset at 79% (or whatever G HUB shows).
+
+**OP1w 4k while charging:** on the cable the mouse shows up as its own USB device (`3367:1984`) and the receiver reports the radio asleep, which is why the tray said off. **2.1.3** reads the same battery command on that cable device and shows it as charging. Please **Check for updates** and confirm the percent (and the charging mark) while it is plugged in.
+
+**Language:** the app follows your Windows language by default (Automatic). Settings → **Language** is a side list like **Show widget on**, so you can pick English or another pack. The chart, setup wizard, and the other lines that were still English are translated in every pack. Please **Check for updates** for **2.1.3** and tell us if any line is still in the wrong language.
+
+Please don't hesitate to write to us again—if anything comes up, we're only a message away. Have fun!
+
+---
+
+## Snapshot (audit 2026-12-01 evening — forums re-read)
+
+| Who | Status | When to post |
+|-----|--------|--------------|
+| #12 PRO X 2 duplicate, OP1w cable charge, Language setting | **fixed in tree**, not released | post the draft above **after** the next release |
+| #21 NoahBK | user confirmed, closed | **do not re-post** |
+| #20 #19 #18 #22 #14 | replies already on GitHub | **do not re-post** until they answer |
+| itsadmiral / Melodic / wasr_33 / Valuable-Ad5506 | 2.1.2 replies **are on Reddit** (~18h) | **do not re-post** |
+| ServeNo3137 | 2.0.0 PT verify reply is up | short 2.1.2 nudge still optional |
+| lolloberga | confirmed earbuds + no double kbm | **done** |
+| NagiSage | older AV replies are up; they were on krisgfx’s app | 2.1.2 nudge optional |
+| Own_Attorney8697 | image report; need-data paste not seen as a new reply | still optional |
+| CodingTR Impressive-Cry2839 | praise + signing wish | no device ask |
+| NULLKOMMA_0 | no new comment | **do not re-post** |
+| Forum xFxem / furkangorur | no new posts | **do not re-post** |
 
 ---
 
@@ -345,7 +377,7 @@ Please don't hesitate to write to us again—if anything comes up, we're only a 
 | ServeNo3137 H510/M913 | verify / need data | **Reddit not posted** — paste under `19t9oa2tbh6f5` |
 | NagiSage Trojan/AV | reassurance | **Reddit not posted** — paste under `19t8nauq9klaa` |
 | Valuable-Ad5506 Vaxee/Keychron | need capture | **Reddit not posted** — paste under `19tf2m2g5r5j9` |
-| Mrtenbelovv DM | G435 fixed; Link need report | **DM not posted** (no Reddit login) |
+| Mrtenbelovv DM | G435 **confirmed** (brief 0% then OK); Keychron keyboard later | paste the updated DM draft when you reply |
 | Model O / DA V3 Reddit | already replied on thread | **do not re-post** |
 | Forum xFxem / furkangorur | already replied in Turkish | **do not re-post** |
 | #17 Nova4 etc. closed happy | done | — |
