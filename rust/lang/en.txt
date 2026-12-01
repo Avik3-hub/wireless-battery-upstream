@@ -295,7 +295,8 @@ The widget is hidden on that taskbar until there is room again. You can also mov
 Speaker = Speaker
 No devices found = No devices found
 PC battery = PC battery
-Start with Windows = Start with Windows
+Start with Windows = Start with Windows
+Light mode = Light mode
 Copy device report = Copy device report
 Device report is being copied, please wait a few seconds. = Device report is being copied, please wait a few seconds.
 Device report copied to clipboard. = Device report copied to clipboard.

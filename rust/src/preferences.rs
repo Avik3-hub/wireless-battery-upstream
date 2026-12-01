@@ -55,6 +55,8 @@ pub struct Preferences {
     pub low_battery: i32,
     /// Start with Windows. Default on for new installs; persisted so Off stays Off.
     pub startup: bool,
+    /// Light UI theme (flyout / chart / toasts). Default dark.
+    pub light: bool,
     /// When `placements` is `None`, every connected display uses this (legacy “all monitors”).
     /// Only Left or Right — never Off.
     pub default_placement: DisplayPlacement,
@@ -88,6 +90,7 @@ impl Preferences {
             .filter(|key| seen.insert(key.clone())).collect();
         // Missing key → default On (and migrate older prefs that never stored this field).
         let startup = json["startup"].as_bool().unwrap_or(true);
+        let light = json["light"].as_bool().unwrap_or(false);
         let (default_placement, placements) = migrate_placements(&json);
         let preferences = Self {
             widget: json["widget"].as_bool().unwrap_or(true),
@@ -97,10 +100,12 @@ impl Preferences {
             names,
             low_battery: if LOW_BATTERY_CHOICES.contains(&low) { low } else { 15 },
             startup,
+            light,
             default_placement,
             placements,
         };
         if !demo {
+            crate::theme::set_light(preferences.light);
             let _ = apply_startup(preferences.startup);
             // Persist the default so later loads keep a stable On/Off choice.
             // Also rewrite when migrating off legacy displays/widget_side-only shapes.
@@ -129,6 +134,7 @@ impl Preferences {
             "names": self.names,
             "low_battery": self.low_battery,
             "startup": self.startup,
+            "light": self.light,
             "default_side": self.default_placement.as_str(),
             "placements": placements_json,
         }).to_string());
@@ -137,6 +143,12 @@ impl Preferences {
     pub fn toggle_startup(&mut self) -> bool {
         self.startup = !self.startup;
         apply_startup(self.startup)
+    }
+
+    /// Flip light/dark UI theme and apply it immediately. Caller persists with `save()`.
+    pub fn toggle_light(&mut self) {
+        self.light = !self.light;
+        crate::theme::set_light(self.light);
     }
 
     /// Effective placement for a monitor device id (`\\.\DISPLAYn`).

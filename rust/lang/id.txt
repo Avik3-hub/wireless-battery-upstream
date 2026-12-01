@@ -294,7 +294,8 @@ The widget is hidden on that taskbar until there is room again. You can also mov
 Speaker = Speaker
 No devices found = Tidak ada perangkat
 PC battery = Baterai PC
-Start with Windows = Mulai bersama Windows
+Start with Windows = Mulai bersama Windows
+Light mode = Mode terang
 Copy device report = Salin laporan perangkat
 Device report copied to clipboard. = Laporan perangkat disalin ke papan klip.
 Could not copy the device report. = Laporan perangkat tidak dapat disalin.

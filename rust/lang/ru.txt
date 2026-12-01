@@ -294,7 +294,8 @@ The widget is hidden on that taskbar until there is room again. You can also mov
 Speaker = Динамик
 No devices found = Устройства не найдены
 PC battery = Батарея компьютера
-Start with Windows = Запускать вместе с Windows
+Start with Windows = Запускать вместе с Windows
+Light mode = Светлая тема
 Copy device report = Копировать отчёт об устройстве
 Device report copied to clipboard. = Отчёт скопирован в буфер обмена.
 Could not copy the device report. = Не удалось скопировать отчёт.

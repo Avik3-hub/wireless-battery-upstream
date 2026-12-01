@@ -39,13 +39,28 @@ pub fn check() -> Result<Option<Release>, String> {
     Ok(parse_release(&release))
 }
 
+fn is_sha256(token: &str) -> bool {
+    token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Accept classic `sha256sum` lines (`<hash>  <file>`) and the reversed
+/// `filename  <hash>` layout some PowerShell release notes used.
 fn checksum(manifest: &str) -> Option<String> {
     let mut matches = manifest.lines().filter_map(|line| {
         let mut fields = line.split_whitespace();
-        let hash = fields.next()?;
-        let file = fields.next()?;
-        (file.trim_start_matches('*') == INSTALLER && fields.next().is_none()
-         && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hash.to_ascii_lowercase())
+        let first = fields.next()?;
+        let second = fields.next()?;
+        if fields.next().is_some() {
+            return None;
+        }
+        let hash = if is_sha256(first) && second.trim_start_matches('*') == INSTALLER {
+            first
+        } else if first.trim_start_matches('*') == INSTALLER && is_sha256(second) {
+            second
+        } else {
+            return None;
+        };
+        Some(hash.to_ascii_lowercase())
     });
     let expected = matches.next()?;
     matches.next().is_none().then_some(expected)
@@ -181,5 +196,35 @@ pub fn http_get(url: &str) -> Result<Vec<u8>, String> {
             body.extend_from_slice(&buf[..read as usize]);
         }
         Ok(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SETUP_HASH: &str = "663d0fde6d95a8a36acce40d8f31e780909686c55e5a6cd3938fdc4d97d9df08";
+
+    #[test]
+    fn checksum_accepts_sha256sum_order() {
+        let manifest = format!("{SETUP_HASH}  {INSTALLER}\nother  WirelessBattery.exe\n");
+        assert_eq!(checksum(&manifest).as_deref(), Some(SETUP_HASH));
+    }
+
+    #[test]
+    fn checksum_accepts_filename_first_order() {
+        // v2.1.1 / v2.0.1 release asset layout
+        let manifest = format!(
+            "{INSTALLER}  {}\nWirelessBattery.exe        35a0f68c3ed525104c264cdf1400517a54b2e94599b3db8814cf555c57103ba0\n",
+            SETUP_HASH.to_ascii_uppercase()
+        );
+        assert_eq!(checksum(&manifest).as_deref(), Some(SETUP_HASH));
+    }
+
+    #[test]
+    fn checksum_rejects_missing_or_duplicate_installer_lines() {
+        assert!(checksum("deadbeef  other.exe\n").is_none());
+        let dup = format!("{SETUP_HASH}  {INSTALLER}\n{SETUP_HASH}  {INSTALLER}\n");
+        assert!(checksum(&dup).is_none());
     }
 }

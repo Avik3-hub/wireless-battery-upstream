@@ -66,10 +66,6 @@ const PLACE_RIGHT_PAD: i32 = 6;
 const PLACE_CHECK_GAP: i32 = 4;
 /// Optical ink width of ✓ (glyph advance is wider than the visible mark).
 const PLACE_CHECK_W: i32 = 9;
-/// Cascade panels sit slightly above the flyout fill so elevation reads without a harsh stroke.
-const CASCADE_BG: u32 = 0x00_22_22_22;
-/// Soft 1px edge (last-resort separation when CS_DROPSHADOW alone is too subtle).
-const SOFT_EDGE: u32 = 0x00_32_32_32;
 /// Gap between flyout ↔ settings ↔ monitors so each window's drop shadow can show.
 const CASCADE_GAP: i32 = 4;
 const OUTSIDE_TIMER: usize = 1;
@@ -78,17 +74,6 @@ const SETTINGS_CLOSE_TIMER: usize = 3;
 const MONITORS_HOVER_TIMER: usize = 4;
 const SETTINGS_HOVER_MS: u32 = 160;
 const SETTINGS_CLOSE_MS: u32 = 220;
-const HOVER_BG: u32 = 0x00_2c_2c_2c;
-/// Selected cascade row — dark fill (never mint).
-const SELECTED_BG: u32 = 0x00_26_26_26;
-const BG: u32 = 0x00_1a_1a_1a;
-const BORDER: u32 = 0x00_3a_3a_3a;
-const DIVIDER: u32 = 0x00_2e_2e_2e;
-const EDIT_BG: u32 = 0x00_22_22_22;
-/// Dimmed slot left behind while a row is floated during reorder.
-const DRAG_HOLE_BG: u32 = 0x00_12_12_12;
-/// Elevated card behind the floating dragged row.
-const DRAG_FLOAT_BG: u32 = 0x00_3a_3a_3a;
 /// Soft feather radius (logical px) for elevated cards.
 const SHADOW_FEATHER: i32 = soft_shadow::FEATHER_LOGICAL;
 const MINT: [u8; 3] = [0x77, 0xDD, 0xAA];
@@ -109,6 +94,7 @@ pub enum Action {
     SetupDevice,
     CycleLowBattery,
     ToggleStartup,
+    ToggleLight,
     ToggleWidget,
     /// Per-monitor strip placement (Left / Right / Off).
     SetMonitorPlacement { index: u16, place: DisplayPlacement },
@@ -137,6 +123,7 @@ pub struct MonitorChoice {
 pub struct SettingsState {
     pub widget: bool,
     pub startup: bool,
+    pub light: bool,
     pub monitors: Vec<MonitorChoice>,
     /// Open cascades to the right of the parent (strip is on the left of its monitor).
     pub cascade_open_right: bool,
@@ -215,9 +202,12 @@ enum SettingsItem {
     ShowWidgetOn,
     ToggleWidget,
     ToggleStartup,
+    ToggleLight,
     CycleLowBattery,
     CopyDeviceReport,
     CheckUpdates,
+    /// Quit the process (tray icon + strips).
+    Exit,
     /// Grid cell: monitor row × Left / Right / Off.
     MonitorPlace { index: u16, place: DisplayPlacement },
 }
@@ -370,13 +360,16 @@ fn open(
 ) {
     unsafe {
         let instance = GetModuleHandleW(None).ok();
-        let bg = CreateSolidBrush(COLORREF(BG));
+        let bg = CreateSolidBrush(COLORREF(theme().bg));
+        let brand = crate::app_icon::load();
         let class = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW,
             lpfnWndProc: Some(flyout_proc),
             hInstance: instance.map(|h| h.into()).unwrap_or_default(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hIcon: brand,
+            hIconSm: brand,
             hbrBackground: bg,
             lpszClassName: CLASS,
             ..Default::default()
@@ -388,6 +381,8 @@ fn open(
             lpfnWndProc: Some(settings_proc),
             hInstance: instance.map(|h| h.into()).unwrap_or_default(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hIcon: brand,
+            hIconSm: brand,
             hbrBackground: bg,
             lpszClassName: SETTINGS_CLASS,
             ..Default::default()
@@ -399,6 +394,8 @@ fn open(
             lpfnWndProc: Some(monitors_proc),
             hInstance: instance.map(|h| h.into()).unwrap_or_default(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hIcon: brand,
+            hIconSm: brand,
             hbrBackground: bg,
             lpszClassName: MONITORS_CLASS,
             ..Default::default()
@@ -430,6 +427,7 @@ fn open(
             Some(owner), None, instance.map(|h| h.into()), None,
         ) else { return };
         WINDOW.set(window);
+        crate::app_icon::apply_to_window(window);
         apply_round_corners(window, width, height);
         let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
         let _ = SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
@@ -465,16 +463,18 @@ fn content_width(anchor: POINT, readings: &[DeviceStatus]) -> i32 {
     let footer_glyph = s(FOOTER_ICON_LEFT) + s(16) + s(ICON_TEXT_GAP);
     unsafe {
         let hdc = GetDC(None);
-        // Match paint() title size so width tracks drawn names.
-        let font = ui_fonts::ui_semibold(-s(15));
-        let _ = SelectObject(hdc, font.into());
+        // Match paint() fonts: title for device names, body for footer labels.
+        let title = ui_fonts::ui_semibold(-s(15));
+        let body = ui_fonts::ui_regular(-s(13));
+        let _ = SelectObject(hdc, title.into());
         let mut device_longest = measure_text(hdc, "Wireless Battery");
         for reading in readings {
             // Small breathing room only — LOW chip uses name budget / ellipsis when present.
             device_longest = device_longest.max(measure_text(hdc, &reading.name) + s(8));
         }
-        // Sum footer segment needs (glyph + gap + label + pad). Prefer device width so
-        // long footer labels don't force a huge empty middle on device rows.
+        // Footer segments are painted side-by-side with unclipped glyphs; width must
+        // cover the full label sum or mint text overlaps across segment dividers.
+        let _ = SelectObject(hdc, body.into());
         let footer_labels = [
             tr("Refresh devices"),
             tr("Add wireless device"),
@@ -484,14 +484,11 @@ fn content_width(anchor: POINT, readings: &[DeviceStatus]) -> i32 {
         for label in &footer_labels {
             footer_need += measure_text(hdc, label) + footer_glyph + s(10);
         }
-        let _ = DeleteObject(font.into());
+        let _ = DeleteObject(title.into());
+        let _ = DeleteObject(body.into());
         let _ = ReleaseDC(None, hdc);
         let device_need = fixed + device_longest;
-        let mut want = device_need.max(s(MIN_WIDTH));
-        // Grow only modestly if footer is wider — proportional segments absorb the rest.
-        if footer_need > want {
-            want += ((footer_need - want) / 3).min(s(48));
-        }
+        let want = device_need.max(footer_need).max(s(MIN_WIDTH));
         want.min(max_client).max(s(280))
     }
 }
@@ -724,7 +721,7 @@ fn cascade_prefer_right() -> bool {
 /// Soft perimeter so cascade panels separate from the flyout without a harsh stroke.
 fn draw_soft_edge(hdc: HDC, client: RECT) {
     unsafe {
-        let pen = CreatePen(PS_SOLID, 1, COLORREF(SOFT_EDGE));
+        let pen = CreatePen(PS_SOLID, 1, COLORREF(crate::theme::get().border));
         let old = SelectObject(hdc, pen.into());
         let old_brush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
         let _ = Rectangle(hdc, client.left, client.top, client.right, client.bottom);
@@ -735,9 +732,9 @@ fn draw_soft_edge(hdc: HDC, client: RECT) {
 }
 
 fn settings_panel_height() -> i32 {
-    // Widget/monitors/startup/low-battery + Copy report / Updates — monitors in a side panel.
+    // Widget/monitors/startup/light/low-battery + Copy report / Updates / Exit — monitors in a side panel.
     // Rows sit flush with the panel edges (no extra top/bottom pad).
-    6 * s(ACTION)
+    8 * s(ACTION)
 }
 
 fn monitors_panel_height(monitor_count: usize) -> i32 {
@@ -775,7 +772,7 @@ fn paint(window: HWND, readings: &[DeviceStatus], hidden: &BTreeSet<String>, low
             return;
         };
         let previous = SelectObject(memory, bitmap.into());
-        let bg = CreateSolidBrush(COLORREF(BG));
+        let bg = CreateSolidBrush(COLORREF(theme().bg));
         let _ = FillRect(memory, &client, bg);
         let _ = DeleteObject(bg.into());
 
@@ -805,7 +802,7 @@ fn paint(window: HWND, readings: &[DeviceStatus], hidden: &BTreeSet<String>, low
         let mut drag_reading: Option<(DeviceStatus, bool, bool)> = None;
         if readings.is_empty() {
             let _ = SelectObject(memory, body.into());
-            SetTextColor(memory, COLORREF(0x00_99_99_99));
+            SetTextColor(memory, COLORREF(theme().text_muted));
             let text = wide(&tr("No devices found"));
             let _ = TextOutW(memory, s(PAD), y + (s(ROW) - s(12)) / 2, &text);
             hits.push(RowHit {
@@ -912,7 +909,7 @@ fn paint(window: HWND, readings: &[DeviceStatus], hidden: &BTreeSet<String>, low
 
 fn draw_row_divider(hdc: HDC, y: i32, width: i32) {
     unsafe {
-        let pen = CreatePen(PS_SOLID, 1, COLORREF(DIVIDER));
+        let pen = CreatePen(PS_SOLID, 1, COLORREF(theme().divider));
         let old = SelectObject(hdc, pen.into());
         let _ = MoveToEx(hdc, s(PAD), y, None);
         let _ = LineTo(hdc, width - s(PAD), y);
@@ -930,7 +927,7 @@ fn draw_left_column_rule(hdc: HDC, y: i32, row_h: i32, left_x: i32) {
         if bottom <= top {
             return;
         }
-        let pen = CreatePen(PS_SOLID, 1, COLORREF(DIVIDER));
+        let pen = CreatePen(PS_SOLID, 1, COLORREF(theme().divider));
         let old = SelectObject(hdc, pen.into());
         let _ = MoveToEx(hdc, left_x, top, None);
         let _ = LineTo(hdc, left_x, bottom);
@@ -964,10 +961,11 @@ fn draw_header(
         let header_h = s(HEADER);
         draw_row_divider(hdc, header_h - 1, width);
 
-        icons::draw(hdc, Icon::Bolt, s(PAD), (header_h - s(16)) / 2, s(16), colorref(MINT));
+        let brand = s(16);
+        crate::app_icon::draw(hdc, s(PAD), (header_h - brand) / 2, brand);
 
         let _ = SelectObject(hdc, title.into());
-        SetTextColor(hdc, COLORREF(0x00_ff_ff_ff));
+        SetTextColor(hdc, COLORREF(theme().text));
         let label = wide("Wireless Battery");
         let _ = TextOutW(hdc, s(PAD) + s(ICON_COL), (header_h - s(14)) / 2, &label);
 
@@ -988,9 +986,9 @@ fn draw_header(
         // pin-on.svg / pin-off.svg — no MDL2 rotation hacks.
         let pinned = PINNED.get();
         let pin_icon = if pinned { Icon::PinOn } else { Icon::PinOff };
-        let pin_color = if pinned { colorref(MINT) } else { COLORREF(0x00_aa_aa_aa) };
+        let pin_color = if pinned { crate::theme::chrome_accent() } else { COLORREF(theme().icon_muted) };
         icons::draw(hdc, pin_icon, pin.left + s(6), pin.top + s(6), s(16), pin_color);
-        icons::draw(hdc, Icon::Close, close.left + s(6), close.top + s(6), s(16), COLORREF(0x00_dd_dd_dd));
+        icons::draw(hdc, Icon::Close, close.left + s(6), close.top + s(6), s(16), COLORREF(theme().icon));
 
         hits.push(RowHit {
             top: 0, bottom: header_h, left: pin.left, right: pin.right,
@@ -1027,8 +1025,14 @@ fn draw_footer(
             (Some(Action::SetupDevice), Icon::Plus, tr("Add wireless device"), false),
             (None, Icon::Settings, tr("Settings"), true),
         ];
+        // Bold labels in light mode so near-black chrome stays crisp on white.
+        let footer_font = if crate::theme::is_light() {
+            ui_fonts::ui_semibold(-s(13))
+        } else {
+            body
+        };
         // Proportional segments from label width — avoids equal thirds stretching the flyout.
-        let _ = SelectObject(hdc, body.into());
+        let _ = SelectObject(hdc, footer_font.into());
         let glyph_col = s(FOOTER_ICON_LEFT) + s(16) + s(ICON_TEXT_GAP);
         let mut weights = [0i32; 3];
         for (i, (_, _, label, _)) in segments.iter().enumerate() {
@@ -1048,27 +1052,31 @@ fn draw_footer(
             let right = edges[i + 1];
             let row_index = hits.len();
             if hover == row_index {
-                let brush = CreateSolidBrush(COLORREF(HOVER_BG));
+                let brush = CreateSolidBrush(COLORREF(theme().hover));
                 let rect = RECT { left, top: y, right, bottom: y + footer_h };
                 let _ = FillRect(hdc, &rect, brush);
                 let _ = DeleteObject(brush.into());
             }
             if i > 0 {
-                let pen = CreatePen(PS_SOLID, 1, COLORREF(DIVIDER));
+                let pen = CreatePen(PS_SOLID, 1, COLORREF(theme().divider));
                 let old = SelectObject(hdc, pen.into());
                 let _ = MoveToEx(hdc, left, y + s(10), None);
                 let _ = LineTo(hdc, left, y + footer_h - s(10));
                 let _ = SelectObject(hdc, old);
                 let _ = DeleteObject(pen.into());
             }
-            let color = colorref(MINT);
+            let color = crate::theme::chrome_accent();
             let icon_x = left + s(FOOTER_ICON_LEFT);
             let text_x = icon_x + s(16) + s(ICON_TEXT_GAP);
             icons::draw(hdc, icon, icon_x, y + (footer_h - s(16)) / 2, s(16), color);
-            let _ = SelectObject(hdc, body.into());
+            let _ = SelectObject(hdc, footer_font.into());
             SetTextColor(hdc, color);
+            // Clip label to this segment so a tight monitor never paints into neighbors.
             let text = wide(&label);
+            let saved = SaveDC(hdc);
+            let _ = IntersectClipRect(hdc, text_x, y, right - s(4), y + footer_h);
             let _ = TextOutW(hdc, text_x, y + (footer_h - s(13)) / 2, &text);
+            let _ = RestoreDC(hdc, saved);
             if submenu {
                 SETTINGS_ROW_TOP.set(y);
             }
@@ -1084,6 +1092,9 @@ fn draw_footer(
                 chrome: None,
                 hoverable: true,
             });
+        }
+        if crate::theme::is_light() {
+            let _ = DeleteObject(footer_font.into());
         }
     }
 }
@@ -1157,15 +1168,15 @@ fn draw_device(
         } else if reading.charging {
             colorref(CHARGING_RGB)
         } else if reading.asleep || !reading.connected {
-            COLORREF(0x00_88_88_88)
+            COLORREF(theme().icon_muted)
         } else {
-            COLORREF(0x00_ee_ee_ee)
+            COLORREF(theme().icon)
         };
         icons::draw(hdc, reading.kind.icon(), s(PAD), icon_top, s(16), icon_color);
 
         if !editing {
             let _ = SelectObject(hdc, title.into());
-            SetTextColor(hdc, COLORREF(0x00_ff_ff_ff));
+            SetTextColor(hdc, COLORREF(theme().text));
             let name_budget = text_max;
             let fitted = fit_name(hdc, &reading.name, if low { (name_budget - s(40)).max(s(24)) } else { name_budget });
             let name = wide(&fitted);
@@ -1179,7 +1190,7 @@ fn draw_device(
 
         let detail = status_line(reading, low);
         let _ = SelectObject(hdc, body.into());
-        SetTextColor(hdc, if low { colorref(CORAL) } else { COLORREF(0x00_bb_bb_bb) });
+        SetTextColor(hdc, if low { colorref(CORAL) } else { COLORREF(theme().text_secondary) });
         let detail_w = wide(&fit_name(hdc, &detail, text_max));
         let _ = TextOutW(hdc, text_left, text_top + name_lead + gap, &detail_w);
 
@@ -1198,12 +1209,12 @@ fn draw_device(
             bottom: btn_y + btn + hit_pad,
         };
         if editing {
-            icons::draw(hdc, Icon::Check, pencil_x, btn_y, s(14), colorref(MINT));
+            icons::draw(hdc, Icon::Check, pencil_x, btn_y, s(14), crate::theme::chrome_accent());
             icons::draw(hdc, Icon::Close, eye_x, btn_y, s(14), colorref(CORAL));
         } else {
-            icons::draw(hdc, Icon::Pen, pencil_x, btn_y, s(14), COLORREF(0x00_dd_dd_dd));
+            icons::draw(hdc, Icon::Pen, pencil_x, btn_y, s(14), COLORREF(theme().icon));
             let eye = if strip_visible { Icon::Eye } else { Icon::EyeOff };
-            let eye_color = if strip_visible { COLORREF(0x00_dd_dd_dd) } else { COLORREF(0x00_88_88_88) };
+            let eye_color = if strip_visible { COLORREF(theme().icon) } else { COLORREF(theme().icon_muted) };
             icons::draw(hdc, eye, eye_x, btn_y, s(14), eye_color);
         }
 
@@ -1221,7 +1232,7 @@ fn draw_device(
                 batt_x + (batt - bolt) / 2,
                 batt_y + (batt - bolt) / 2,
                 bolt,
-                COLORREF(0x00_ff_ff_ff),
+                COLORREF(theme().text),
             );
         }
         let tip_label = if reading.percent >= 0 {
@@ -1293,10 +1304,21 @@ fn colorref(rgb: [u8; 3]) -> COLORREF {
     COLORREF(u32::from(rgb[0]) | (u32::from(rgb[1]) << 8) | (u32::from(rgb[2]) << 16))
 }
 
+fn theme() -> crate::theme::Palette {
+    crate::theme::get()
+}
+
 fn soft_fill(rgb: [u8; 3]) -> [u8; 3] {
-    const BASE: u16 = 0x1e;
-    let mix = |c: u8| ((u16::from(c) * 5 + BASE * 11) / 16) as u8;
+    let base = if crate::theme::is_light() { 0xf0u16 } else { 0x1eu16 };
+    let mix = |c: u8| ((u16::from(c) * 5 + base * 11) / 16) as u8;
     [mix(rgb[0]), mix(rgb[1]), mix(rgb[2])]
+}
+
+fn reset_edit_brush() {
+    let brush = EDIT_BRUSH.get();
+    if brush.is_invalid() { return }
+    unsafe { let _ = DeleteObject(brush.into()); }
+    EDIT_BRUSH.set(HBRUSH(std::ptr::null_mut()));
 }
 
 fn draw_sparkline(hdc: HDC, x: i32, y: i32, width: i32, height: i32, points: &[i32], color: [u8; 3]) {
@@ -1310,14 +1332,14 @@ fn draw_sparkline(hdc: HDC, x: i32, y: i32, width: i32, height: i32, points: &[i
         let bottom = chart_y + chart_h - 1;
         let stroke_w = s(1).max(1);
 
-        let frame_pen = CreatePen(PS_SOLID, 1, COLORREF(0x00_42_42_42));
+        let frame_pen = CreatePen(PS_SOLID, 1, COLORREF(theme().border));
         let null_brush = GetStockObject(NULL_BRUSH);
         let null_pen = GetStockObject(NULL_PEN);
         let old_pen = SelectObject(hdc, frame_pen.into());
         let old_brush = SelectObject(hdc, null_brush);
         let _ = Rectangle(hdc, x, y, x + width, y + height);
 
-        let base_pen = CreatePen(PS_SOLID, 1, COLORREF(0x00_33_33_33));
+        let base_pen = CreatePen(PS_SOLID, 1, COLORREF(theme().divider));
         let _ = SelectObject(hdc, base_pen.into());
         let _ = MoveToEx(hdc, chart_x, bottom, None);
         let _ = LineTo(hdc, chart_x + chart_w - 1, bottom);
@@ -1365,7 +1387,7 @@ fn draw_sparkline(hdc: HDC, x: i32, y: i32, width: i32, height: i32, points: &[i
 fn draw_action(hdc: HDC, font: HFONT, y: i32, label: &str, submenu: bool, width: i32) {
     unsafe {
         let _ = SelectObject(hdc, font.into());
-        SetTextColor(hdc, COLORREF(0x00_e0_e0_e0));
+        SetTextColor(hdc, COLORREF(theme().text));
         let text_y = y + (s(ACTION) - s(13)) / 2;
         let text = wide(label);
         let _ = TextOutW(hdc, s(PAD), text_y, &text);
@@ -1377,11 +1399,11 @@ fn draw_action(hdc: HDC, font: HFONT, y: i32, label: &str, submenu: bool, width:
 }
 
 fn fill_hover(hdc: HDC, y: i32, height: i32, width: i32) {
-    fill_row_bg(hdc, y, height, width, HOVER_BG);
+    fill_row_bg(hdc, y, height, width, theme().hover);
 }
 
 fn fill_selected(hdc: HDC, y: i32, height: i32, width: i32) {
-    fill_row_bg(hdc, y, height, width, SELECTED_BG);
+    fill_row_bg(hdc, y, height, width, theme().selected);
 }
 
 fn fill_row_bg(hdc: HDC, y: i32, height: i32, width: i32, color: u32) {
@@ -1403,8 +1425,8 @@ fn fill_drag_placeholder(hdc: HDC, y: i32, height: i32, width: i32) {
             right: width - inset,
             bottom: y + height - s(4),
         };
-        let brush = CreateSolidBrush(COLORREF(DRAG_HOLE_BG));
-        let pen = CreatePen(PS_SOLID, 1, COLORREF(DRAG_HOLE_BG));
+        let brush = CreateSolidBrush(COLORREF(theme().drag_hole));
+        let pen = CreatePen(PS_SOLID, 1, COLORREF(theme().drag_hole));
         let old_brush = SelectObject(hdc, brush.into());
         let old_pen = SelectObject(hdc, pen.into());
         let radius = s(10).max(2);
@@ -1449,8 +1471,8 @@ fn draw_floating_drag_row(
         // Soft transparent feathered shadow — never an opaque slab.
         fill_soft_drop_shadow(hdc, card, radius);
 
-        let card_brush = CreateSolidBrush(COLORREF(DRAG_FLOAT_BG));
-        let card_pen = CreatePen(PS_SOLID, 1, COLORREF(DRAG_FLOAT_BG));
+        let card_brush = CreateSolidBrush(COLORREF(theme().drag_float));
+        let card_pen = CreatePen(PS_SOLID, 1, COLORREF(theme().drag_float));
         let old_brush = SelectObject(hdc, card_brush.into());
         let old_pen = SelectObject(hdc, card_pen.into());
         let _ = RoundRect(hdc, card.left, card.top, card.right, card.bottom, radius, radius);
@@ -1488,7 +1510,7 @@ fn editing() -> bool {
 fn edit_brush() -> HBRUSH {
     let brush = EDIT_BRUSH.get();
     if !brush.is_invalid() { return brush }
-    let created = unsafe { CreateSolidBrush(COLORREF(EDIT_BG)) };
+    let created = unsafe { CreateSolidBrush(COLORREF(theme().edit_bg)) };
     EDIT_BRUSH.set(created);
     created
 }
@@ -1978,7 +2000,7 @@ fn paint_settings(window: HWND) {
             return;
         };
         let previous = SelectObject(memory, bitmap.into());
-        let bg = CreateSolidBrush(COLORREF(BG));
+        let bg = CreateSolidBrush(COLORREF(theme().bg));
         let _ = FillRect(memory, &client, bg);
         let _ = DeleteObject(bg.into());
         let body = ui_fonts::ui_regular(-s(13));
@@ -1999,9 +2021,11 @@ fn paint_settings(window: HWND) {
             (SettingsItem::ShowWidgetOn, tr("Show widget on"), false, true, false, true, false),
             (SettingsItem::ToggleWidget, tr("Show on the taskbar"), settings.widget, false, true, true, false),
             (SettingsItem::ToggleStartup, tr("Start with Windows"), settings.startup, false, true, true, false),
+            (SettingsItem::ToggleLight, tr("Light mode"), settings.light, false, true, true, false),
             (SettingsItem::CycleLowBattery, low_label, false, false, false, true, true),
             (SettingsItem::CopyDeviceReport, tr("Copy device report"), false, false, false, !settings.busy, false),
             (SettingsItem::CheckUpdates, update_label, false, false, false, !settings.busy, false),
+            (SettingsItem::Exit, tr("Exit"), false, false, false, true, false),
         ];
         // Shared ✓ column: after the longest toggle label (+ one space), so checks line up.
         let check_x = check_column_x(
@@ -2021,16 +2045,25 @@ fn paint_settings(window: HWND) {
                 );
             } else {
                 let _ = SelectObject(memory, body.into());
-                SetTextColor(memory, if !enabled {
-                    COLORREF(0x00_66_66_66)
-                } else if accent {
-                    colorref(MINT)
+                let accent_font = if accent && enabled && crate::theme::is_light() {
+                    ui_fonts::ui_semibold(-s(13))
                 } else {
-                    COLORREF(0x00_e0_e0_e0)
+                    body
+                };
+                let _ = SelectObject(memory, accent_font.into());
+                SetTextColor(memory, if !enabled {
+                    COLORREF(theme().text_muted)
+                } else if accent {
+                    crate::theme::chrome_accent()
+                } else {
+                    COLORREF(theme().text)
                 });
                 let text_y = y + (s(ACTION) - s(13)) / 2;
                 let text = wide(&label);
                 let _ = TextOutW(memory, s(PAD), text_y, &text);
+                if accent && enabled && crate::theme::is_light() {
+                    let _ = DeleteObject(accent_font.into());
+                }
             }
             hits.push(SettingsHit {
                 top: y,
@@ -2084,7 +2117,7 @@ fn draw_settings_row(
 ) {
     unsafe {
         let _ = SelectObject(hdc, font.into());
-        SetTextColor(hdc, COLORREF(0x00_e0_e0_e0));
+        SetTextColor(hdc, COLORREF(theme().text));
         let text_y = y + (s(ACTION) - s(13)) / 2;
         // Label fixed at PAD; ✓ at shared check_x (max toggle label + space); chevron far-right.
         let text = wide(label);
@@ -2120,6 +2153,7 @@ fn apply_settings_item(item: SettingsItem) {
         SettingsItem::ShowWidgetOn => toggle_monitors_panel(),
         SettingsItem::ToggleWidget => emit(Action::ToggleWidget),
         SettingsItem::ToggleStartup => emit(Action::ToggleStartup),
+        SettingsItem::ToggleLight => emit(Action::ToggleLight),
         SettingsItem::CycleLowBattery => emit(Action::CycleLowBattery),
         SettingsItem::CopyDeviceReport if !busy => {
             emit(Action::CopyDeviceReport);
@@ -2127,6 +2161,10 @@ fn apply_settings_item(item: SettingsItem) {
         }
         SettingsItem::CheckUpdates if !busy => {
             emit(Action::CheckUpdates);
+            close();
+        }
+        SettingsItem::Exit => {
+            emit(Action::Exit);
             close();
         }
         SettingsItem::MonitorPlace { index, place } => {
@@ -2296,7 +2334,7 @@ fn paint_monitors(window: HWND) {
             return;
         };
         let previous = SelectObject(memory, bitmap.into());
-        let bg = CreateSolidBrush(COLORREF(BG));
+        let bg = CreateSolidBrush(COLORREF(theme().bg));
         let _ = FillRect(memory, &client, bg);
         let _ = DeleteObject(bg.into());
         let body = ui_fonts::ui_regular(-s(12));
@@ -2313,7 +2351,7 @@ fn paint_monitors(window: HWND) {
 
         if settings.monitors.is_empty() {
             let _ = SelectObject(memory, body.into());
-            SetTextColor(memory, COLORREF(0x00_88_88_88));
+            SetTextColor(memory, COLORREF(theme().icon_muted));
             let text = wide(&tr("All monitors"));
             let _ = TextOutW(memory, s(PAD), (grid.row_h - s(12)) / 2, &text);
         }
@@ -2327,7 +2365,7 @@ fn paint_monitors(window: HWND) {
                 label.push_str(&format!(" ({})", tr("disconnected")));
             }
             let _ = SelectObject(memory, body.into());
-            SetTextColor(memory, COLORREF(0x00_e0_e0_e0));
+            SetTextColor(memory, COLORREF(theme().text));
             let mut label_size = SIZE::default();
             let label_wide = wide(&label);
             let _ = GetTextExtentPoint32W(memory, &label_wide, &mut label_size);
@@ -2342,11 +2380,11 @@ fn paint_monitors(window: HWND) {
                 // Paint every cell chrome so columns stay a visible aligned grid
                 // (selected-only fills read as a diagonal staircase across rows).
                 let fill = if hover == hit_index {
-                    HOVER_BG
+                    theme().hover
                 } else if active {
-                    SELECTED_BG
+                    theme().selected
                 } else {
-                    CASCADE_BG
+                    theme().cascade_bg
                 };
                 fill_cell(memory, rect.left, rect.top, rect.right, rect.bottom, fill);
                 draw_place_cell(memory, body, &rect, cell_label, active);
@@ -2383,7 +2421,7 @@ fn fill_cell(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32, color: u32)
 fn draw_place_cell(hdc: HDC, font: HFONT, cell: &RECT, label: &str, active: bool) {
     unsafe {
         let _ = SelectObject(hdc, font.into());
-        SetTextColor(hdc, if active { colorref(MINT) } else { COLORREF(0x00_c8_c8_c8) });
+        SetTextColor(hdc, if active { crate::theme::chrome_accent() } else { COLORREF(theme().text_secondary) });
         // Center label (+ optical ✓) manually: Unicode check advance is wider than its
         // ink, so measuring the glyph left-biases the visible mark inside the cell.
         let label_wide = wide(label);
@@ -2503,8 +2541,8 @@ unsafe extern "system" fn flyout_proc(window: HWND, message: u32, wparam: WPARAM
             }
             WM_CTLCOLOREDIT => {
                 let hdc = HDC(wparam.0 as *mut _);
-                SetTextColor(hdc, COLORREF(0x00_ff_ff_ff));
-                SetBkColor(hdc, COLORREF(EDIT_BG));
+                SetTextColor(hdc, COLORREF(theme().text));
+                SetBkColor(hdc, COLORREF(theme().edit_bg));
                 LRESULT(edit_brush().0 as isize)
             }
             WM_EDIT_SAVE => {
@@ -2752,7 +2790,11 @@ unsafe extern "system" fn flyout_proc(window: HWND, message: u32, wparam: WPARAM
                         } else if let Some(action) = row.action {
                             let keep_open = matches!(
                                 action,
-                                Action::CycleLowBattery | Action::ToggleStartup | Action::ToggleWidget
+                                Action::Refresh
+                                    | Action::CycleLowBattery
+                                    | Action::ToggleStartup
+                                    | Action::ToggleLight
+                                    | Action::ToggleWidget
                                     | Action::SetMonitorPlacement { .. }
                                     | Action::ToggleVisibility(_)
                                     | Action::RenameDevice { .. }
@@ -3082,10 +3124,10 @@ fn draw_mint_button(hdc: HDC, font: HFONT, rc: RECT, label: &str, primary: bool,
             } else {
                 mint
             };
-            (fill, fill, COLORREF(BG))
+            (fill, fill, COLORREF(0x00_12_12_12))
         } else {
-            let fill = if hovered { COLORREF(HOVER_BG) } else { COLORREF(0x00_24_24_24) };
-            (fill, COLORREF(BORDER), COLORREF(0x00_cc_cc_cc))
+            let fill = if hovered { COLORREF(theme().hover) } else { COLORREF(theme().button) };
+            (fill, COLORREF(theme().border), COLORREF(theme().icon_muted))
         };
         fill_round_rect(hdc, rc, radius, fill, border);
         let _ = SelectObject(hdc, font.into());
@@ -3111,7 +3153,7 @@ fn draw_dialog_chrome(
     hover: DialogHover,
 ) -> (RECT, RECT, RECT) {
     unsafe {
-        let bg = CreateSolidBrush(COLORREF(BG));
+        let bg = CreateSolidBrush(COLORREF(theme().bg));
         let _ = FillRect(hdc, &client, bg);
         let _ = DeleteObject(bg.into());
         SetBkMode(hdc, TRANSPARENT);
@@ -3119,9 +3161,10 @@ fn draw_dialog_chrome(
         let header_h = s(HEADER);
         draw_row_divider(hdc, header_h - 1, client.right);
 
-        icons::draw(hdc, Icon::Bolt, s(PAD), (header_h - s(16)) / 2, s(16), colorref(MINT));
+        let brand = s(16);
+        crate::app_icon::draw(hdc, s(PAD), (header_h - brand) / 2, brand);
         let _ = SelectObject(hdc, title_font.into());
-        SetTextColor(hdc, COLORREF(0x00_ff_ff_ff));
+        SetTextColor(hdc, COLORREF(theme().text));
         let title = wide("Wireless Battery");
         let _ = TextOutW(hdc, s(PAD) + s(ICON_COL), (header_h - s(13)) / 2, &title);
 
@@ -3135,7 +3178,7 @@ fn draw_dialog_chrome(
         let close_color = if hover == DialogHover::Close {
             colorref(CORAL)
         } else {
-            COLORREF(0x00_cc_cc_cc)
+            COLORREF(theme().icon_muted)
         };
         icons::draw(hdc, Icon::Close, close.left + (btn - s(16)) / 2, close.top + (btn - s(16)) / 2, s(16), close_color);
 
@@ -3144,7 +3187,7 @@ fn draw_dialog_chrome(
         let msg_right = client.right - s(PAD);
         let msg_bottom = client.bottom - s(PAD) - s(DIALOG_BTN_H) - s(PAD);
         let _ = SelectObject(hdc, body_font.into());
-        SetTextColor(hdc, COLORREF(0x00_dd_dd_dd));
+        SetTextColor(hdc, COLORREF(theme().icon));
         draw_wrapped(hdc, message, RECT { left: msg_left, top: msg_top, right: msg_right, bottom: msg_bottom });
 
         let btn_w = s(DIALOG_BTN_W);
@@ -3281,13 +3324,16 @@ fn themed_dialog(message: &str, buttons: DialogButtons) -> bool {
         });
 
         let instance = GetModuleHandleW(None).ok();
-        let bg = CreateSolidBrush(COLORREF(BG));
+        let bg = CreateSolidBrush(COLORREF(theme().bg));
+        let brand = crate::app_icon::load();
         let class = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS | CS_DROPSHADOW,
             lpfnWndProc: Some(themed_dialog_proc),
             hInstance: instance.map(|h| h.into()).unwrap_or_default(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hIcon: brand,
+            hIconSm: brand,
             hbrBackground: bg,
             lpszClassName: SETUP_DIALOG_CLASS,
             ..Default::default()
@@ -3415,13 +3461,16 @@ fn capture_with_progress(owner: HWND) -> Vec<setup::CapturedFrame> {
     unsafe {
         let prev_dpi = DPI.replace(dpi_at_cursor());
         let instance = GetModuleHandleW(None).ok();
-        let bg = CreateSolidBrush(COLORREF(BG));
+        let bg = CreateSolidBrush(COLORREF(theme().bg));
+        let brand = crate::app_icon::load();
         let class = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW,
             lpfnWndProc: Some(setup_progress_proc),
             hInstance: instance.map(|h| h.into()).unwrap_or_default(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hIcon: brand,
+            hIconSm: brand,
             hbrBackground: bg,
             lpszClassName: SETUP_PROGRESS_CLASS,
             ..Default::default()
@@ -3534,7 +3583,7 @@ fn paint_setup_progress(window: HWND) {
             return;
         };
         let previous = SelectObject(memory, bitmap.into());
-        let bg = CreateSolidBrush(COLORREF(BG));
+        let bg = CreateSolidBrush(COLORREF(theme().bg));
         let _ = FillRect(memory, &client, bg);
         let _ = DeleteObject(bg.into());
         SetBkMode(memory, TRANSPARENT);
@@ -3544,14 +3593,15 @@ fn paint_setup_progress(window: HWND) {
         let icons = icon_font(s(16));
         let header_h = s(HEADER);
         draw_row_divider(memory, header_h - 1, client.right);
-        icons::draw(memory, Icon::Bolt, s(PAD), (header_h - s(16)) / 2, s(16), colorref(MINT));
+        let brand = s(16);
+        crate::app_icon::draw(memory, s(PAD), (header_h - brand) / 2, brand);
         let _ = SelectObject(memory, title.into());
-        SetTextColor(memory, COLORREF(0x00_ff_ff_ff));
+        SetTextColor(memory, COLORREF(theme().text));
         let heading = wide("Wireless Battery");
         let _ = TextOutW(memory, s(PAD) + s(ICON_COL), (header_h - s(13)) / 2, &heading);
 
         let _ = SelectObject(memory, body.into());
-        SetTextColor(memory, COLORREF(0x00_dd_dd_dd));
+        SetTextColor(memory, COLORREF(theme().icon));
         let text = wide(&label);
         let _ = TextOutW(memory, s(PAD), header_h + s(18), &text);
 
@@ -3561,7 +3611,7 @@ fn paint_setup_progress(window: HWND) {
             right: client.right - s(PAD),
             bottom: header_h + s(48) + s(8),
         };
-        fill_round_rect(memory, bar, s(8), COLORREF(0x00_2a_2a_2a), COLORREF(BORDER));
+        fill_round_rect(memory, bar, s(8), COLORREF(theme().edit_bg), COLORREF(theme().border));
         let fill_w = ((bar.right - bar.left) as i64 * elapsed as i64 / total as i64) as i32;
         if fill_w > 0 {
             let filled = RECT {
@@ -3639,13 +3689,16 @@ fn prompt_percent_once(_owner: HWND) -> PromptOutcome {
         PERCENT_HOVER.set(0);
         let prev_dpi = DPI.replace(dpi_at_cursor());
         let instance = GetModuleHandleW(None).ok();
-        let bg = CreateSolidBrush(COLORREF(BG));
+        let bg = CreateSolidBrush(COLORREF(theme().bg));
+        let brand = crate::app_icon::load();
         let class = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW,
             lpfnWndProc: Some(setup_percent_proc),
             hInstance: instance.map(|h| h.into()).unwrap_or_default(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hIcon: brand,
+            hIconSm: brand,
             hbrBackground: bg,
             lpszClassName: SETUP_PERCENT_CLASS,
             ..Default::default()
@@ -3790,7 +3843,7 @@ fn paint_setup_percent(window: HWND) {
             return;
         };
         let previous = SelectObject(memory, bitmap.into());
-        let bg = CreateSolidBrush(COLORREF(BG));
+        let bg = CreateSolidBrush(COLORREF(theme().bg));
         let _ = FillRect(memory, &client, bg);
         let _ = DeleteObject(bg.into());
         SetBkMode(memory, TRANSPARENT);
@@ -3800,15 +3853,16 @@ fn paint_setup_percent(window: HWND) {
         let icons = icon_font(s(16));
         let header_h = s(HEADER);
         draw_row_divider(memory, header_h - 1, client.right);
-        icons::draw(memory, Icon::Bolt, s(PAD), (header_h - s(16)) / 2, s(16), colorref(MINT));
+        let brand = s(16);
+        crate::app_icon::draw(memory, s(PAD), (header_h - brand) / 2, brand);
         let _ = SelectObject(memory, title.into());
-        SetTextColor(memory, COLORREF(0x00_ff_ff_ff));
+        SetTextColor(memory, COLORREF(theme().text));
         let heading = wide(&tr("Battery percent"));
         let _ = TextOutW(memory, s(PAD) + s(ICON_COL), (header_h - s(13)) / 2, &heading);
 
         let close = PERCENT_CLOSE_R.get();
         let hover = PERCENT_HOVER.get();
-        let close_color = if hover == 3 { colorref(CORAL) } else { COLORREF(0x00_cc_cc_cc) };
+        let close_color = if hover == 3 { colorref(CORAL) } else { COLORREF(theme().icon_muted) };
         icons::draw(
             memory,
             Icon::Close,
@@ -3819,7 +3873,7 @@ fn paint_setup_percent(window: HWND) {
         );
 
         let _ = SelectObject(memory, body.into());
-        SetTextColor(memory, COLORREF(0x00_dd_dd_dd));
+        SetTextColor(memory, COLORREF(theme().icon));
         let prompt = tr("Type the battery % you see on the device now (1–100).\nThis is not the device name.");
         draw_wrapped(
             memory,
@@ -3839,10 +3893,10 @@ fn paint_setup_percent(window: HWND) {
         let label_x = edit_x + edit_w + s(12);
         let label_y = header_h + s(94);
         let _ = SelectObject(memory, body.into());
-        SetTextColor(memory, colorref(MINT));
+        SetTextColor(memory, crate::theme::chrome_accent());
         let pct = wide("%");
         let _ = TextOutW(memory, label_x, label_y, &pct);
-        SetTextColor(memory, COLORREF(0x00_99_99_99));
+        SetTextColor(memory, COLORREF(theme().text_muted));
         let unit = wide(&tr("Battery percent"));
         let _ = TextOutW(memory, label_x + s(18), label_y, &unit);
 
@@ -3896,8 +3950,8 @@ unsafe extern "system" fn setup_percent_proc(window: HWND, message: u32, wparam:
             }
             WM_CTLCOLOREDIT => {
                 let hdc = HDC(wparam.0 as *mut _);
-                SetTextColor(hdc, COLORREF(0x00_ff_ff_ff));
-                SetBkColor(hdc, COLORREF(EDIT_BG));
+                SetTextColor(hdc, COLORREF(theme().text));
+                SetBkColor(hdc, COLORREF(theme().edit_bg));
                 LRESULT(edit_brush().0 as isize)
             }
             WM_MOUSEMOVE => {
@@ -3938,6 +3992,11 @@ unsafe extern "system" fn setup_percent_proc(window: HWND, message: u32, wparam:
             _ => DefWindowProcW(window, message, wparam, lparam),
         }
     }
+}
+
+/// Drop cached theme brushes after light/dark flips so edit controls pick up the new fill.
+pub fn on_theme_changed() {
+    reset_edit_brush();
 }
 
 pub fn refresh_if_open(
@@ -3986,7 +4045,17 @@ pub fn refresh_if_open(
         apply_round_corners(hwnd, client_w, client_h);
         let _ = InvalidateRect(Some(hwnd), None, false);
         if settings_is_open() {
-            let _ = InvalidateRect(Some(SETTINGS_HWND.get()), None, false);
+            let settings = SETTINGS_HWND.get();
+            let client_w = s(SETTINGS_WIDTH);
+            let client_h = settings_panel_height();
+            let mut outer = RECT { left: 0, top: 0, right: client_w, bottom: client_h };
+            let _ = AdjustWindowRectEx(&mut outer, WS_POPUP, false, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE);
+            let _ = SetWindowPos(
+                settings, None, 0, 0,
+                outer.right - outer.left, outer.bottom - outer.top,
+                SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER,
+            );
+            let _ = InvalidateRect(Some(settings), None, false);
         }
         if monitors_is_open() {
             let _ = InvalidateRect(Some(MONITORS_HWND.get()), None, false);

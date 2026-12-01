@@ -294,7 +294,8 @@ The widget is hidden on that taskbar until there is room again. You can also mov
 Speaker = Luidspreker
 No devices found = Geen apparaten gevonden
 PC battery = Pc-batterij
-Start with Windows = Starten met Windows
+Start with Windows = Starten met Windows
+Light mode = Lichte modus
 Copy device report = Apparaatrapport kopiëren
 Device report copied to clipboard. = Apparaatrapport gekopieerd naar het klembord.
 Could not copy the device report. = Kon het apparaatrapport niet kopiëren.

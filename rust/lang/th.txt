@@ -294,7 +294,8 @@ The widget is hidden on that taskbar until there is room again. You can also mov
 Speaker = ลำโพง
 No devices found = ไม่พบอุปกรณ์
 PC battery = แบตเตอรี่พีซี
-Start with Windows = เริ่มพร้อม Windows
+Start with Windows = เริ่มพร้อม Windows
+Light mode = โหมดสว่าง
 Copy device report = คัดลอกรายงานอุปกรณ์
 Device report copied to clipboard. = คัดลอกรายงานอุปกรณ์ไปยังคลิปบอร์ดแล้ว
 Could not copy the device report. = ไม่สามารถคัดลอกรายงานอุปกรณ์

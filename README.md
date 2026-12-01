@@ -1,4 +1,4 @@
-# Wireless Battery 2.1.1
+# Wireless Battery 2.1.2
 
 Battery levels of your wireless headset, mouse, keyboard and controller, right on the Windows 10/11 taskbar.
 
@@ -16,10 +16,10 @@ Battery levels of your wireless headset, mouse, keyboard and controller, right o
 
 **Download:** https://github.com/cngksy/wireless-battery/releases/latest — `WirelessBattery-Setup.exe` (recommended) or `WirelessBattery-portable.zip`. No GitHub account needed.
 
-- **Wireless Battery - Setup:** [VirusTotal report](https://www.virustotal.com/gui/file/663d0fde6d95a8a36acce40d8f31e780909686c55e5a6cd3938fdc4d97d9df08)
-- **Wireless Battery - Portable:** [VirusTotal report](https://www.virustotal.com/gui/file/35a0f68c3ed525104c264cdf1400517a54b2e94599b3db8814cf555c57103ba0)
+- **Wireless Battery - Setup:** SHA-256 `8f2d3299fa5b532971bdbc73946bd216c9f3dbb237d8949db1d3c1fd88811ad7` — VirusTotal: pending upload by maintainer
+- **Wireless Battery - Portable:** SHA-256 `d4bebb773f210f06ea3f4aca68d474ed14f9aa952aa991661c9ad38ef227e87e` — VirusTotal: pending upload by maintainer
 
-Latest changes: [v2.1.1 release notes](https://github.com/cngksy/wireless-battery/releases/tag/v2.1.1)
+Latest changes: [v2.1.2 release notes](https://github.com/cngksy/wireless-battery/releases/tag/v2.1.2)
 
 ## What’s in the app
 
@@ -33,7 +33,7 @@ Wireless Battery is a small tray app: it reads the battery level of your wireles
 
 ![Wireless Battery flyout with devices, battery glyphs, and footer actions](docs/flyout.png)
 
-**Settings & placement.** From **Settings** you can put the strip on **Display N → Left / Right / Off**, toggle the taskbar strip, Start with Windows, low-battery threshold, copy a device report, and check for updates. Cascades open inward (strip on the right → menus open left) so nothing spills off the active screen.
+**Settings & placement.** From **Settings** you can put the strip on **Display N → Left / Right / Off**, toggle the taskbar strip, Start with Windows, low-battery threshold, copy a device report, check for updates, and **Exit** the app. Cascades open inward (strip on the right → menus open left) so nothing spills off the active screen.
 
 ![Flyout with Settings cascading left for a right-side strip](docs/settings.png)
 
@@ -53,6 +53,7 @@ Setup needs no administrator rights (Start menu + uninstaller). Portable: extrac
 - If your device does not show up, use **Add wireless device** or **Copy device report** under Settings. Paste the report with Ctrl+V. No browser page is opened. The report contains no device paths, serial numbers or Bluetooth device names. For a headset, one report while charging and one while not charging helps the most.
 - The app checks GitHub for the latest version 30 seconds after starting and every 6 hours after that. When a new version is out, it shows one notification. **Check for updates** can install the official build after a SHA-256 check. Info such as “already up to date” appears as a toast.
 - **Start with Windows** manages the startup entry for your user account (defaults to On for new installs).
+- To quit, open the flyout → **Settings** → **Exit** (removes the tray icon and strips; no Task Manager needed).
 - The app includes English plus 21 localization packs and follows the Windows display language automatically.
 - Battery levels refresh automatically every 60 seconds; USB plug/unplug also triggers a refresh. Use **Refresh devices** to scan right away.
 - Disconnected devices keep their last reported level (and stay visible unless you hide them). Low-battery alerts use current readings.
@@ -147,7 +148,7 @@ The installer is built with Inno Setup 6 from `rust/installer.iss`.
 
 **Maintainer gate (golden rule):** never ship Setup/Portable without a clean Windows Defender scan and VirusTotal reports for both EXEs, with VT links and SHA-256 in the release notes **and** this README. Follow [`docs/release-checklist.md`](docs/release-checklist.md) for the exact Defender commands and step order.
 
-Before publishing, scan the final `WirelessBattery-Setup.exe` and the `WirelessBattery.exe` from the portable ZIP with Microsoft Defender and submit both to VirusTotal. If a VirusTotal report already exists for the exact file, reuse it. Verify both report hashes against `SHA256.txt` and link the completed reports under **VirusTotal** in the release notes. Rebuilding or signing the files changes their hashes and requires scanning the final files again.
+Generate `SHA256.txt` with `scripts/write-sha256-manifest.ps1` and confirm it with `scripts/verify-sha256-manifest.ps1` before publishing — never paste `Get-FileHash` output by hand. Then scan the final `WirelessBattery-Setup.exe` and the `WirelessBattery.exe` from the portable ZIP with Microsoft Defender and submit both to VirusTotal. If a VirusTotal report already exists for the exact file, reuse it. Verify both report hashes against `SHA256.txt` and link the completed reports under **VirusTotal** in the release notes. Rebuilding or signing the files changes their hashes and requires regenerating `SHA256.txt` and scanning the final files again.
 
 Use the versioned GitHub release page for scan links in the README bundled with the installer and portable ZIP. After scanning the final files, update both direct links and the What's new summary at the top of the repository README in a documentation-only commit. Keep the release tag on the commit used to build the scanned files.
 

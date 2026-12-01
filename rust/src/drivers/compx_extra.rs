@@ -7,9 +7,11 @@
 //!   github.com/late-autumn-gif/mousedock, docs/SCYROX-V6-V8-LEGACY.md, read off Scyrox's official
 //!   S-Center web driver) and BrimDeck (Apache-2.0, github.com/MoFeng2223/BrimDeck,
 //!   src/BrimDeck.Core/DeviceProtocols.cs).
-//! * ATK mice on the "ATK Mouse 8K Dongle" 373B:101B (ATK Fire X 8K and other ATK 8K mice). Listed on
-//!   the same frame by HaloBattery (providers/pulsar.py, CHANGELOG) and BrimDeck (ATK receivers);
-//!   its collections are the CompX family's (FF02:0002 plus FF03..FF06).
+//! * ATK mice on the "ATK Mouse 8K Dongle" 373B:101B (ATK Fire X 8K, ATK F1 PRO and other ATK 8K
+//!   mice) and the F1 PRO cable identity 373B:1014 (issue #21). Listed on the same frame by
+//!   HaloBattery (providers/pulsar.py, CHANGELOG) and BrimDeck (ATK receivers); collections are the
+//!   CompX family's (FF02:0002 plus FF03..FF06). Receiver + cable share one tray key so the USB-
+//!   powered dongle is never listed as a second battery beside the mouse.
 //! * Mice on CompX's newer receivers with the same collections (FF02:0002 17/17 on interface 1 plus
 //!   FF03..FF05): Gravastar Mercury X 3554:F575 (issue #170, read by the original C++ BatteryHub's
 //!   Kysona driver, GPL-3.0, src/drivers/kysona.cpp, which sends this frame to every 3554 receiver
@@ -53,10 +55,13 @@ struct Product {
     cable: bool,
 }
 
-const PRODUCTS: [Product; 15] = [
+const PRODUCTS: [Product; 16] = [
     Product { vid: 0x3554, pid: 0xF5F7, name: "Scyrox V6 / V8", key: "scyrox:v6v8", cable: false },
     Product { vid: 0x3554, pid: 0xF5F6, name: "Scyrox V6 / V8", key: "scyrox:v6v8", cable: true },
+    // ATK F1 PRO (#21): dongle 101B + cable 1014 share one key (listen capture on 1014 is CompX
+    // 08 04 with level 95 % charging). Other ATK 8K mice on 101B keep the generic name.
     Product { vid: 0x373B, pid: 0x101B, name: "ATK 8K mouse", key: "compx:373b:101b", cable: false },
+    Product { vid: 0x373B, pid: 0x1014, name: "ATK F1 PRO", key: "compx:373b:101b", cable: true },
     // "Wireless mouse 8k dongle-L": ATK A9 Ultimate (HaloBattery providers/pulsar.py), ATK F1 V2
     // (issue #130); BatteryTray (MIT, src/providers/oem_mouse.rs) reads it with the same frame.
     Product { vid: 0x373B, pid: 0x11D9, name: "ATK 8K mouse", key: "compx:373b:11d9", cable: false },
@@ -251,5 +256,10 @@ mod tests {
         assert!(!phantom_wireless.cable);
         assert!(phantom_wired.cable);
         assert_eq!(phantom_wireless.key, phantom_wired.key);
+        let atk_dongle = PRODUCTS.iter().find(|p| p.vid == 0x373B && p.pid == 0x101B).unwrap();
+        let atk_cable = PRODUCTS.iter().find(|p| p.vid == 0x373B && p.pid == 0x1014).unwrap();
+        assert_eq!(atk_dongle.key, atk_cable.key);
+        assert!(atk_cable.cable && !atk_dongle.cable);
+        assert_eq!(atk_cable.name, "ATK F1 PRO");
     }
 }

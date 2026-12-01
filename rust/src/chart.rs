@@ -29,7 +29,6 @@ const TITLE_H: i32 = 40;
 const TAB_H: i32 = 32;
 const PAD: i32 = 14;
 const CORNER: i32 = 14;
-const BORDER: u32 = 0x00_3a_3a_3a;
 
 /// Charging green used by the taskbar strip / flyout.
 const CHARGING_RGB: [u8; 3] = [111, 224, 140];
@@ -82,9 +81,19 @@ thread_local! {
 
 fn s(v: i32) -> i32 { strip::scaled(v, DPI.get()) }
 
+fn theme() -> crate::theme::Palette {
+    crate::theme::get()
+}
+
 pub fn is_open() -> bool {
     let hwnd = WINDOW.get();
     !hwnd.is_invalid() && unsafe { IsWindow(Some(hwnd)).as_bool() }
+}
+
+pub fn repaint_if_open() {
+    let hwnd = WINDOW.get();
+    if hwnd.is_invalid() || !unsafe { IsWindow(Some(hwnd)).as_bool() } { return }
+    unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
 }
 
 pub fn close() {
@@ -199,13 +208,16 @@ pub fn open(owner: HWND, selected_key: &str, devices: &[DeviceStatus]) {
 
     unsafe {
         let instance = GetModuleHandleW(None).ok();
-        let bg = CreateSolidBrush(COLORREF(0x00_1a_1a_1a));
+        let bg = CreateSolidBrush(COLORREF(theme().bg));
+        let brand = crate::app_icon::load();
         let class = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS | CS_DROPSHADOW,
             lpfnWndProc: Some(chart_proc),
             hInstance: instance.map(|h| h.into()).unwrap_or_default(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hIcon: brand,
+            hIconSm: brand,
             hbrBackground: bg,
             lpszClassName: CLASS,
             ..Default::default()
@@ -242,6 +254,7 @@ pub fn open(owner: HWND, selected_key: &str, devices: &[DeviceStatus]) {
             parent, None, instance.map(|h| h.into()), None,
         ) else { return };
         WINDOW.set(window);
+        crate::app_icon::apply_to_window(window);
         apply_round_corners(window, width, height);
         let _ = SetForegroundWindow(window);
         let _ = InvalidateRect(Some(window), None, false);
@@ -340,8 +353,8 @@ fn colorref(rgb: [u8; 3]) -> COLORREF {
 }
 
 fn soft_fill(rgb: [u8; 3]) -> [u8; 3] {
-    const BG: u16 = 0x1a;
-    let mix = |c: u8| ((u16::from(c) * 6 + BG * 10) / 16) as u8;
+    let base = if crate::theme::is_light() { 0xf0u16 } else { 0x1au16 };
+    let mix = |c: u8| ((u16::from(c) * 6 + base * 10) / 16) as u8;
     [mix(rgb[0]), mix(rgb[1]), mix(rgb[2])]
 }
 
@@ -398,7 +411,7 @@ fn paint(window: HWND) {
             return;
         };
         let previous = SelectObject(memory, bitmap.into());
-        let bg = CreateSolidBrush(COLORREF(0x00_1a_1a_1a));
+        let bg = CreateSolidBrush(COLORREF(theme().bg));
         let _ = FillRect(memory, &client, bg);
         let _ = DeleteObject(bg.into());
 
@@ -411,7 +424,7 @@ fn paint(window: HWND) {
         let title_h = s(TITLE_H);
 
         let _ = SelectObject(memory, title.into());
-        SetTextColor(memory, COLORREF(0x00_ff_ff_ff));
+        SetTextColor(memory, COLORREF(theme().text));
         let heading = wide(&tr("Battery history"));
         let _ = TextOutW(memory, s(PAD), s(12), &heading);
 
@@ -423,7 +436,7 @@ fn paint(window: HWND) {
             bottom: (title_h - close_size) / 2 + close_size,
         };
         CLOSE_RECT.set(close);
-        icons::draw(memory, Icon::Close, close.left + s(6), close.top + s(6), s(16), COLORREF(0x00_dd_dd_dd));
+        icons::draw(memory, Icon::Close, close.left + s(6), close.top + s(6), s(16), COLORREF(theme().icon));
         hits.push((close, Hit::Close));
 
         // Mockup-style device dropdown (icon + name + chevron). Click opens a device list.
@@ -433,8 +446,8 @@ fn paint(window: HWND) {
         let drop_right = client.right - s(PAD);
         let drop = RECT { left: drop_left, top: chip_y, right: drop_right, bottom: chip_y + chip_h };
         let drop_open = DROPDOWN_OPEN.get();
-        let drop_brush = CreateSolidBrush(COLORREF(if drop_open { 0x00_2a_2a_2a } else { 0x00_24_24_24 }));
-        let drop_pen = CreatePen(PS_SOLID, 1, COLORREF(BORDER));
+        let drop_brush = CreateSolidBrush(COLORREF(if drop_open { theme().hover } else { theme().button }));
+        let drop_pen = CreatePen(PS_SOLID, 1, COLORREF(theme().border));
         let old_brush = SelectObject(memory, drop_brush.into());
         let old_pen = SelectObject(memory, drop_pen.into());
         let _ = RoundRect(memory, drop.left, drop.top, drop.right, drop.bottom, s(10), s(10));
@@ -446,16 +459,16 @@ fn paint(window: HWND) {
         let icon_color = if device.charging {
             colorref(CHARGING_RGB)
         } else {
-            COLORREF(0x00_ee_ee_ee)
+            COLORREF(theme().icon)
         };
         icons::draw(memory, device.kind.icon(), drop.left + s(12), drop.top + s(9), s(16), icon_color);
         let name_max = (drop.right - drop.left - s(56)).max(s(40));
         let label = fit_name(memory, small, &device.name, name_max);
         let _ = SelectObject(memory, small.into());
-        SetTextColor(memory, COLORREF(0x00_ff_ff_ff));
+        SetTextColor(memory, COLORREF(theme().text));
         let text = wide(&label);
         let _ = TextOutW(memory, drop.left + s(36), drop.top + s(9), &text);
-        icons::draw(memory, Icon::ChevronDown, drop.right - s(24), drop.top + s(10), s(14), COLORREF(0x00_aa_aa_aa));
+        icons::draw(memory, Icon::ChevronDown, drop.right - s(24), drop.top + s(10), s(14), COLORREF(theme().icon_muted));
         hits.push((drop, Hit::DeviceToggle));
 
         let points = history::points_in_range(&device.key, view.range);
@@ -486,7 +499,17 @@ fn paint(window: HWND) {
         let hero_y = chip_y + chip_h + s(8);
         let hero = ui_fonts::ui_bold(-s(28));
         let _ = SelectObject(memory, hero.into());
-        SetTextColor(memory, if hero_low { colorref(CORAL) } else if device.charging { colorref(CHARGING_RGB) } else { colorref(MINT) });
+        // Light mode: bold near-black (mint washes out on white). Dark keeps mint/charging.
+        let hero_color = if hero_low {
+            colorref(CORAL)
+        } else if crate::theme::is_light() {
+            COLORREF(theme().text)
+        } else if device.charging {
+            colorref(CHARGING_RGB)
+        } else {
+            colorref(MINT)
+        };
+        SetTextColor(memory, hero_color);
         let hero_label = if last_pct >= 0 { format!("{last_pct}%") } else { "--".into() };
         let hero_w = wide(&hero_label);
         let mut hero_size = SIZE::default();
@@ -495,7 +518,7 @@ fn paint(window: HWND) {
 
         // Vertical divider + change summary beside the big %.
         let div_x = s(PAD) + hero_size.cx + s(12);
-        let div_pen = CreatePen(PS_SOLID, 1, COLORREF(0x00_3a_3a_3a));
+        let div_pen = CreatePen(PS_SOLID, 1, COLORREF(theme().border));
         let old_div = SelectObject(memory, div_pen.into());
         let _ = MoveToEx(memory, div_x, hero_y + s(4), None);
         let _ = LineTo(memory, div_x, hero_y + s(28));
@@ -503,7 +526,11 @@ fn paint(window: HWND) {
         let _ = DeleteObject(div_pen.into());
 
         let _ = SelectObject(memory, body.into());
-        SetTextColor(memory, COLORREF(0x00_99_99_99));
+        SetTextColor(memory, COLORREF(if crate::theme::is_light() {
+            theme().text_secondary
+        } else {
+            theme().text_muted
+        }));
         let summary_w = wide(&summary);
         let _ = TextOutW(memory, div_x + s(12), hero_y + s(8), &summary_w);
         let _ = DeleteObject(hero.into());
@@ -518,8 +545,8 @@ fn paint(window: HWND) {
             right: tab_x + s(72) * 3 + s(4) * 2,
             bottom: tab_top + tab_h,
         };
-        let track_brush = CreateSolidBrush(COLORREF(0x00_22_22_22));
-        let track_pen = CreatePen(PS_SOLID, 1, COLORREF(0x00_33_33_33));
+        let track_brush = CreateSolidBrush(COLORREF(theme().edit_bg));
+        let track_pen = CreatePen(PS_SOLID, 1, COLORREF(theme().divider));
         let old_b = SelectObject(memory, track_brush.into());
         let old_p = SelectObject(memory, track_pen.into());
         let _ = RoundRect(memory, track.left, track.top, track.right, track.bottom, s(10), s(10));
@@ -543,18 +570,34 @@ fn paint(window: HWND) {
                 let _ = DeleteObject(fill.into());
                 SetTextColor(memory, COLORREF(0x00_12_12_12));
             } else {
-                SetTextColor(memory, COLORREF(0x00_99_99_99));
+                SetTextColor(memory, COLORREF(if crate::theme::is_light() {
+                    theme().text_secondary
+                } else {
+                    theme().text_muted
+                }));
             }
             let _ = SelectObject(memory, body.into());
             let text = wide(&label);
             let mut size = SIZE::default();
             let _ = GetTextExtentPoint32W(memory, &text, &mut size);
-            let _ = TextOutW(memory, rect.left + (w - size.cx).max(0) / 2, rect.top + s(7), &text);
+            // True vertical center in the pill (was fixed s(7) from top → top-heavy).
+            let text_x = rect.left + (w - size.cx).max(0) / 2;
+            let text_y = rect.top + ((tab_h - size.cy).max(0) / 2);
+            let _ = TextOutW(memory, text_x, text_y, &text);
             hits.push((rect, Hit::Range(range)));
             tab_x += w + s(4);
         }
 
-        let series_color = if hero_low { CORAL } else if device.charging { CHARGING_RGB } else { device.color };
+        // strip::color uses white for healthy devices (dark taskbar glyphs) — invisible on light plots.
+        let series_color = if hero_low {
+            CORAL
+        } else if device.charging {
+            CHARGING_RGB
+        } else if crate::theme::is_light() {
+            [0x1a, 0x1a, 0x1a]
+        } else {
+            device.color
+        };
         let chart = RECT {
             left: s(PAD),
             top: tab_top + s(TAB_H) + s(6),
@@ -564,7 +607,11 @@ fn paint(window: HWND) {
         draw_chart(memory, chart, &points, series_color, &body);
 
         let _ = SelectObject(memory, body.into());
-        SetTextColor(memory, COLORREF(0x00_77_77_77));
+        SetTextColor(memory, COLORREF(if crate::theme::is_light() {
+            theme().text_secondary
+        } else {
+            theme().text_muted
+        }));
         let legend = wide(&format!("0% — 100%  ·  {}", match view.range {
             Range::Day => tr("Last 24 hours"),
             Range::Week => tr("Last 7 days"),
@@ -627,8 +674,8 @@ fn paint_device_menu(
     };
 
     unsafe {
-        let brush = CreateSolidBrush(COLORREF(0x00_24_24_24));
-        let pen = CreatePen(PS_SOLID, 1, COLORREF(BORDER));
+        let brush = CreateSolidBrush(COLORREF(theme().button));
+        let pen = CreatePen(PS_SOLID, 1, COLORREF(theme().border));
         let old_brush = SelectObject(hdc, brush.into());
         let old_pen = SelectObject(hdc, pen.into());
         let _ = RoundRect(hdc, menu.left, menu.top, menu.right, menu.bottom, s(10), s(10));
@@ -652,7 +699,7 @@ fn paint_device_menu(
             let hovered = index == DROP_HOVER.get() && !selected;
             // Selected: mint text/icon only (no stroke). Hover: subtle lighter gray.
             if hovered {
-                let fill = CreateSolidBrush(COLORREF(0x00_2c_2c_2c));
+                let fill = CreateSolidBrush(COLORREF(theme().hover));
                 let null_pen = GetStockObject(NULL_PEN);
                 let prev_b = SelectObject(hdc, fill.into());
                 let prev_p = SelectObject(hdc, null_pen);
@@ -664,14 +711,18 @@ fn paint_device_menu(
             let icon_color = if option.charging {
                 colorref(CHARGING_RGB)
             } else if selected {
-                colorref(MINT)
+                crate::theme::chrome_accent()
             } else {
-                COLORREF(0x00_ee_ee_ee)
+                COLORREF(theme().icon)
             };
             icons::draw(hdc, option.kind.icon(), row.left + s(10), row.top + s(8), s(16), icon_color);
             let label = fit_name(hdc, *font, &option.name, name_max);
             let _ = SelectObject(hdc, (*font).into());
-            SetTextColor(hdc, if selected { colorref(MINT) } else { COLORREF(0x00_ff_ff_ff) });
+            SetTextColor(hdc, if selected {
+                crate::theme::chrome_accent()
+            } else {
+                COLORREF(theme().text)
+            });
             let text = wide(&label);
             let _ = TextOutW(hdc, row.left + s(34), row.top + s(8), &text);
             hits.push((row, Hit::DeviceItem(index)));
@@ -681,8 +732,8 @@ fn paint_device_menu(
 
 fn draw_chart(hdc: HDC, area: RECT, points: &[Point], color: [u8; 3], font: &HFONT) {
     unsafe {
-        // Same dark as the window — no lighter chart box.
-        let frame = CreateSolidBrush(COLORREF(0x00_1a_1a_1a));
+        // Same fill as the window — no separate chart box tint.
+        let frame = CreateSolidBrush(COLORREF(theme().plot_bg));
         let _ = FillRect(hdc, &area, frame);
         let _ = DeleteObject(frame.into());
 
@@ -694,10 +745,21 @@ fn draw_chart(hdc: HDC, area: RECT, points: &[Point], color: [u8; 3], font: &HFO
         let width = (right - left).max(4);
         let height = (bottom - top).max(4);
 
-        let grid = CreatePen(PS_SOLID, 1, COLORREF(0x00_33_33_33));
+        // Light mode needs darker grid/labels; divider/muted are tuned for dark flyouts.
+        let grid_rgb = if crate::theme::is_light() {
+            0x00_b0_b0_b0
+        } else {
+            theme().divider
+        };
+        let axis_rgb = if crate::theme::is_light() {
+            theme().text_secondary
+        } else {
+            theme().text_muted
+        };
+        let grid = CreatePen(PS_SOLID, 1, COLORREF(grid_rgb));
         let old_pen = SelectObject(hdc, grid.into());
         let _ = SelectObject(hdc, (*font).into());
-        SetTextColor(hdc, COLORREF(0x00_66_66_66));
+        SetTextColor(hdc, COLORREF(axis_rgb));
         for pct in [0, 25, 50, 75, 100] {
             let y = bottom - (pct * (height - 1)) / 100;
             let _ = MoveToEx(hdc, left, y, None);
@@ -709,7 +771,7 @@ fn draw_chart(hdc: HDC, area: RECT, points: &[Point], color: [u8; 3], font: &HFO
         if points.len() < 2 {
             let _ = SelectObject(hdc, old_pen);
             let _ = DeleteObject(grid.into());
-            SetTextColor(hdc, COLORREF(0x00_88_88_88));
+            SetTextColor(hdc, COLORREF(theme().icon_muted));
             let empty = wide(&tr("Not enough readings yet"));
             let _ = TextOutW(hdc, left + s(8), top + height / 2 - s(6), &empty);
             return;

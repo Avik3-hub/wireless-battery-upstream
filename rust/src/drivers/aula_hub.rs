@@ -1,14 +1,24 @@
-//! AJAZZ AK820 MAX, AULA F87 Pro V2C and other keyboards on the SONiX 2.4 GHz receiver 0C45:FEFC.
+//! AJAZZ AK820 MAX, AULA F87 Pro V2C / F108ProV2C and other keyboards on the SONiX 2.4 GHz
+//! receiver 0C45:FEFC.
 //!
 //! Protocol as documented by HaloBattery (MIT, github.com/HeyOkay/HaloBattery, providers/aula.py:
 //! recovered from AULA HUB and confirmed on an F87 Pro V2C on this receiver); implemented here from
 //! those facts. Vendor collection FF80:0001, 33-byte reports (report id 0 + 32 bytes):
 //!
 //!   request  AA 10 00 ...
-//!   reply    55 10 .. ... LL ...     LL (byte 25 of the 32) = level 1..100
+//!   reply    55 10 FT ... LL ...     LL (byte 25 of the 32) = level 1..100
+//!            FT 0x18 = full frame, 0x00 = incremental (both carry a real level on F87)
 //!
-//! Only this read is sent; no charging state. A keyboard that is off or asleep does not answer. The AK820
-//! MAX of issue #160 has the same collection on the same receiver; not tested on it.
+//! Only this read is sent on FF80; the sibling FF70:0071 collection is deliberately not probed
+//! (HaloBattery #325 / PR #327: battery lives on FF80 only — no inventing an FF70 reader). No
+//! charging state. A keyboard that is off or asleep does not answer.
+//!
+//! Issue #18 (AULA F108ProV2C): the FEFC path can stick at **80 %** until the maker's web hub
+//! wakes the radio. HaloBattery's real F87 dumps are also mostly-zero payloads, so there is no
+//! capture-backed way to tell a placeholder 80 from a real 80 without inventing a noise filter.
+//! The cable identity 38A6:273A (FF67/FF68) has no battery path in the issue listen capture —
+//! same conclusion as HaloBattery for 38A6:2712 — so it is left alone. Product-string naming is
+//! cleaned so the dongle shows as "AULA F108ProV2C" rather than the generic "Wireless keyboard".
 use crate::device::{DeviceKind, DeviceStatus, PollContext};
 use crate::hid::{self, HidColl, HidDev};
 
@@ -30,6 +40,21 @@ fn read(c: &HidColl) -> Option<i32> {
     d.ask(&REQUEST, REPLY_MS, parse).or_else(|| d.ask(&REQUEST, REPLY_MS, parse))
 }
 
+/// Strip receiver boilerplate so "AULA F108ProV2C Dongle" shows as the keyboard model.
+pub fn display_name(product: &str) -> String {
+    let mut n = product.trim().to_string();
+    for suffix in [" Dongle", " Receiver", " 2.4G", " 2.4 GHz"] {
+        if let Some(stripped) = n.strip_suffix(suffix) {
+            n = stripped.trim().to_string();
+        }
+    }
+    if n.is_empty() || n.eq_ignore_ascii_case("2.4g") {
+        "Wireless keyboard".into()
+    } else {
+        n
+    }
+}
+
 pub fn poll(ctx: &mut PollContext) {
     if ctx.is_claimed(VID, PID) {
         return;
@@ -37,12 +62,9 @@ pub fn poll(ctx: &mut PollContext) {
     let colls = ctx.find(VID, PID, |c| c.page() == 0xFF80 && c.usage() == 0x0001 && c.in_len() == LEN && c.out_len() == LEN);
     // Not listed while silent: a keyboard that answered before is shown asleep by the app.
     let Some((c, percent)) = colls.iter().find_map(|c| read(c).map(|l| (c, l))) else { return };
-    let name = hid::product_string(c);
-    let name = name.trim();
-    let generic = name.is_empty() || ["2.4g", "dongle", "receiver"].iter().any(|w| name.to_ascii_lowercase().contains(w));
     let s = DeviceStatus {
         key: "aula-hub:fefc".into(),
-        name: if generic { "Wireless keyboard".into() } else { name.to_string() },
+        name: display_name(&hid::product_string(c)),
         kind: DeviceKind::Keyboard,
         via: "2.4 GHz receiver".into(),
         percent,
@@ -71,5 +93,12 @@ mod tests {
         r[1] = 0x11;
         assert_eq!(parse(&r), None);
         assert_eq!(parse(&[0x55, 0x10]), None);
+    }
+
+    #[test]
+    fn dongle_suffix_is_stripped() {
+        assert_eq!(display_name("AULA F108ProV2C Dongle"), "AULA F108ProV2C");
+        assert_eq!(display_name("AULA F87ProV2C Dongle"), "AULA F87ProV2C");
+        assert_eq!(display_name(""), "Wireless keyboard");
     }
 }

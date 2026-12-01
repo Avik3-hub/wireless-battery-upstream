@@ -294,7 +294,8 @@ The widget is hidden on that taskbar until there is room again. You can also mov
 Speaker = Loa
 No devices found = Không tìm thấy thiết bị
 PC battery = Pin máy tính
-Start with Windows = Khởi động cùng Windows
+Start with Windows = Khởi động cùng Windows
+Light mode = Chế độ sáng
 Copy device report = Sao chép báo cáo thiết bị
 Device report copied to clipboard. = Đã sao chép báo cáo vào bảng tạm.
 Could not copy the device report. = Không thể sao chép báo cáo thiết bị.

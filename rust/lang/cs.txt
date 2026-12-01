@@ -294,7 +294,8 @@ The widget is hidden on that taskbar until there is room again. You can also mov
 Speaker = Reproduktor
 No devices found = Nenalezena žádná zařízení
 PC battery = Baterie počítače
-Start with Windows = Spustit s Windows
+Start with Windows = Spustit s Windows
+Light mode = Světlý režim
 Copy device report = Kopírovat zprávu o zařízení
 Device report copied to clipboard. = Zpráva o zařízení byla zkopírována do schránky.
 Could not copy the device report. = Zprávu o zařízení se nepodařilo zkopírovat.

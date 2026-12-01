@@ -28,7 +28,6 @@ const CLASS: PCWSTR = w!("WirelessBatteryController");
 const VIEW_CLASS: PCWSTR = w!("WirelessBatteryTaskbar");
 const NOTICE_CLASS: PCWSTR = w!("WirelessBatteryNotice");
 use crate::{chart, dpi, flyout, history, preferences::Preferences, strip, support, updater};
-const NOTICE_BG: u32 = 0x00_1a_1a_1a;
 const NOTICE_CORAL: [u8; 3] = [0xFF, 0x6B, 0x6B];
 const WM_PLACEMENT: u32 = WM_APP + 1;
 const WM_OPEN_MENU: u32 = WM_APP + 2;
@@ -108,6 +107,8 @@ struct View {
     taskbar: HWND,
     window: HWND,
     primary: bool,
+    /// Last strip ink choice (dark glyphs on light taskbars). Forces a repaint when theme flips.
+    dark_glyphs: bool,
 }
 
 impl View {
@@ -117,7 +118,7 @@ impl View {
             let window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_LAYERED, VIEW_CLASS, None, WS_CHILD,
                 0, 0, 0, 0, Some(taskbar), None, Some(instance.into()), None).ok()?;
             Tooltips::attach(window);
-            Some(Self { taskbar, window, primary })
+            Some(Self { taskbar, window, primary, dark_glyphs: false })
         }
     }
 
@@ -361,9 +362,12 @@ pub fn run(demo: bool, exit: bool, updated: bool) {
 unsafe fn run_window(demo: bool, updated: bool) {
     unsafe {
         let Ok(instance) = GetModuleHandleW(None) else { return };
+        let brand = crate::app_icon::load();
         let class = WNDCLASSW {
             lpfnWndProc: Some(window_proc), hInstance: instance.into(), lpszClassName: CLASS,
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default()
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hIcon: brand,
+            ..Default::default()
         };
         if RegisterClassW(&class) == 0 { return }
         if RegisterClassW(&WNDCLASSW { lpszClassName: VIEW_CLASS,
@@ -390,7 +394,9 @@ unsafe fn run_window(demo: bool, updated: bool) {
         let Ok(window) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             CLASS, w!("Wireless Battery"), WS_POPUP, 0, 0, 0, 0,
             None, None, Some(instance.into()), None) else { return };
+        crate::app_icon::apply_to_window(window);
         CONTROLLER.set(window);
+        crate::app_icon::apply_to_window(window);
         sync_tray_icon(window);
         SetTimer(Some(window), 1, 1000, None);
         SendMessageW(window, WM_TIMER, Some(WPARAM(1)), None);
@@ -485,6 +491,11 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
             }
             WM_FLYOUT => {
                 handle_flyout_action(window, wparam.0, lparam.0);
+                LRESULT(0)
+            }
+            WM_SETTINGCHANGE => {
+                // Taskbar light/dark follows SystemUsesLightTheme; ImmersiveColorSet fires on flip.
+                repaint_taskbars();
                 LRESULT(0)
             }
             WM_LBUTTONDOWN if window != CONTROLLER.get() => {
@@ -609,7 +620,25 @@ unsafe fn place(view: View, readings: &[DeviceStatus], changed: bool) {
             let same_bounds = GetWindowRect(view.window, &mut old).is_ok()
                 && old.left == position.x && old.top == position.y
                 && old.right == position.x + size.cx && old.bottom == position.y + size.cy;
-            if changed || !same_bounds || !IsWindowVisible(view.window).as_bool() {
+            let strip_screen = RECT {
+                left: position.x,
+                top: position.y,
+                right: position.x + size.cx,
+                bottom: position.y + size.cy,
+            };
+            let dark_glyphs = strip::dark_glyphs_for_taskbar(view.taskbar, strip_screen);
+            // `place` gets a Copy of View — write the ink choice back so theme flips repaint.
+            let contrast_changed = VIEWS.with(|views| {
+                let mut views = views.borrow_mut();
+                if let Some(slot) = views.iter_mut().find(|slot| slot.window == view.window) {
+                    let flipped = slot.dark_glyphs != dark_glyphs;
+                    slot.dark_glyphs = dark_glyphs;
+                    flipped
+                } else {
+                    true
+                }
+            });
+            if changed || contrast_changed || !same_bounds || !IsWindowVisible(view.window).as_bool() {
                 if !same_bounds {
                     let _ = SetWindowPos(view.window, Some(HWND_TOP), left, 0, size.cx, size.cy, SWP_NOACTIVATE);
                 }
@@ -625,7 +654,7 @@ unsafe fn place(view: View, readings: &[DeviceStatus], changed: bool) {
                     })
                 });
                 let dragging = drag_paint.is_some();
-                if strip::render(view.window, size, dpi, readings, drag_paint.as_ref()) {
+                if strip::render(view.window, size, dpi, readings, drag_paint.as_ref(), dark_glyphs) {
                     let _ = ShowWindow(view.window, SW_SHOWNOACTIVATE);
                     TIPS.with(|tips| {
                         if let Some(tips) = tips.borrow_mut().get_mut(&window_key(view.window)) {
@@ -794,6 +823,7 @@ fn flyout_settings_state() -> flyout::SettingsState {
         flyout::SettingsState {
             widget: state.preferences.widget,
             startup: state.preferences.startup,
+            light: state.preferences.light,
             monitors,
             cascade_open_right,
             update_ready: state.update.is_some() && state.job.is_none(),
@@ -866,6 +896,7 @@ fn open_flyout_at_with_side(anchor: POINT, cascade_open_right: Option<bool>) {
                 flyout::Action::CopyDeviceReport => (11, 0),
                 flyout::Action::CheckUpdates => (12, 0),
                 flyout::Action::Exit => (13, 0),
+                flyout::Action::ToggleLight => (14, 0),
             };
             unsafe {
                 let _ = PostMessageW(Some(HWND(controller_raw as *mut _)), WM_FLYOUT, WPARAM(code), LPARAM(extra));
@@ -918,6 +949,17 @@ fn handle_flyout_action(window: HWND, code: usize, extra: isize) {
                 sync_taskbars(&readings, true);
                 sync_tray_icon(CONTROLLER.get());
             }
+            refresh_flyout();
+        }
+        14 => {
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                let state = state.as_mut().unwrap();
+                state.preferences.toggle_light();
+                if !state.demo { state.preferences.save(); }
+            });
+            flyout::on_theme_changed();
+            chart::repaint_if_open();
             refresh_flyout();
         }
         6 => {
@@ -1049,22 +1091,7 @@ fn tray_data(window: HWND) -> NOTIFYICONDATAW {
 }
 
 unsafe fn load_app_icon() -> HICON {
-    unsafe {
-        let instance = GetModuleHandleW(None).unwrap_or_default();
-        // Resource 1 is WirelessBattery.ico (see rust/res/resources.rs).
-        LoadImageW(
-            Some(instance.into()),
-            PCWSTR(1usize as *const u16),
-            IMAGE_ICON,
-            0,
-            0,
-            LR_DEFAULTSIZE | LR_SHARED,
-        )
-        .ok()
-        .map(|handle| HICON(handle.0))
-        .or_else(|| LoadIconW(None, IDI_APPLICATION).ok())
-        .unwrap_or_default()
-    }
+    crate::app_icon::load()
 }
 
 /// Show a notification-area icon when the taskbar strip is off; remove it when the strip is on.
@@ -1242,13 +1269,16 @@ fn show_notice(owner: HWND, text: &str, timeout_ms: u32) {
         let width = needed.max(s(280)).min(area.right - area.left - 24);
         let height = strip::scaled(44 + (lines - 1) * 18, dpi);
         let instance = GetModuleHandleW(None).ok();
-        let bg = CreateSolidBrush(COLORREF(NOTICE_BG));
+        let bg = CreateSolidBrush(COLORREF(crate::theme::get().bg));
+        let brand = crate::app_icon::load();
         let class = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW,
             lpfnWndProc: Some(notice_proc),
             hInstance: instance.map(|h| h.into()).unwrap_or_default(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hIcon: brand,
+            hIconSm: brand,
             hbrBackground: bg,
             lpszClassName: NOTICE_CLASS,
             ..Default::default()
@@ -1337,7 +1367,8 @@ fn paint_notice(window: HWND) {
             return;
         };
         let previous = SelectObject(memory, bitmap.into());
-        let bg = CreateSolidBrush(COLORREF(NOTICE_BG));
+        let palette = crate::theme::get();
+        let bg = CreateSolidBrush(COLORREF(palette.bg));
         let _ = FillRect(memory, &client, bg);
         let _ = DeleteObject(bg.into());
 
@@ -1360,7 +1391,7 @@ fn paint_notice(window: HWND) {
         let text_left = s(40);
         let text_right = close_x - s(16); // minimum forced gap between text and X
         let _ = SelectObject(memory, body.into());
-        SetTextColor(memory, COLORREF(0x00_ff_ff_ff));
+        SetTextColor(memory, COLORREF(palette.text));
         let line = text.lines().next().unwrap_or(text.as_str());
         let mut wide_line = wide(line);
         let mut text_rc = RECT {
@@ -1382,7 +1413,7 @@ fn paint_notice(window: HWND) {
             close_x,
             (client.bottom - close_size) / 2,
             close_size,
-            COLORREF(0x00_cc_cc_cc),
+            COLORREF(palette.icon_muted),
         );
 
         let _ = BitBlt(hdc, 0, 0, client.right, client.bottom, Some(memory), 0, 0, SRCCOPY);

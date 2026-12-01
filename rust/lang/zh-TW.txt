@@ -294,7 +294,8 @@ The widget is hidden on that taskbar until there is room again. You can also mov
 Speaker = 喇叭
 No devices found = 找不到裝置
 PC battery = 電腦電池
-Start with Windows = 隨 Windows 啟動
+Start with Windows = 隨 Windows 啟動
+Light mode = 淺色模式
 Copy device report = 複製裝置報告
 Device report copied to clipboard. = 裝置報告已複製到剪貼簿。
 Could not copy the device report. = 無法複製裝置報告。

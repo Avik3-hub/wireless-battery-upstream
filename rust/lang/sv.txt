@@ -294,7 +294,8 @@ The widget is hidden on that taskbar until there is room again. You can also mov
 Speaker = Högtalare
 No devices found = Inga enheter hittades
 PC battery = Datorbatteri
-Start with Windows = Starta med Windows
+Start with Windows = Starta med Windows
+Light mode = Ljust läge
 Copy device report = Kopiera enhetsrapport
 Device report copied to clipboard. = Enhetsrapporten kopierades till urklipp.
 Could not copy the device report. = Det gick inte att kopiera enhetsrapporten.

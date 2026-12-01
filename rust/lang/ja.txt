@@ -294,7 +294,8 @@ The widget is hidden on that taskbar until there is room again. You can also mov
 Speaker = スピーカー
 No devices found = デバイスが見つかりません
 PC battery = PC のバッテリー
-Start with Windows = Windows と同時に起動
+Start with Windows = Windows と同時に起動
+Light mode = ライトモード
 Copy device report = デバイスレポートをコピー
 Device report copied to clipboard. = デバイスレポートをクリップボードにコピーしました。
 Could not copy the device report. = デバイスレポートをコピーできませんでした。

@@ -22,10 +22,12 @@
 //! answer it with a junk voltage, and the reference reports the dongle hanging outright unless a
 //! wireless command went first - the connect status runs first, and the mode is switched to 1
 //! only when the first battery answer is implausible. Read at most every minute while the headset
-//! answers and audio is silent; when it is off, back off to 15 minutes. The dongle stays hidden
-//! from the rest of the driver chain (NEVER_TOUCH in device.rs); it is reached through
-//! `device::colls_of`, which is what keeps other drivers from probing it. Charging is inferred from
-//! a rising voltage (there is no charging flag in either protocol).
+//! answers and audio is silent; when it is off, back off to 15 minutes. Issue #20: one first-
+//! discovery session is allowed even when the audio gate looks busy, otherwise the tray filter
+//! (`percent >= 0`) would hide the headset forever. The dongle stays hidden from the rest of the
+//! driver chain (NEVER_TOUCH in device.rs); it is reached through `device::colls_of`, which is what
+//! keeps other drivers from probing it. Charging is inferred from a rising voltage (there is no
+//! charging flag in either protocol).
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -465,6 +467,9 @@ struct LastAcb {
     /// no answer) - the last known level keeps showing while audio flows.
     mv: Option<Option<i32>>,
     charge: Charge,
+    /// One bridge session is allowed even while audio looks busy, so the headset can appear at
+    /// all (tray filters out percent < 0). Later polls keep the audio gate.
+    discovery_done: bool,
 }
 
 static LAST_ACB: Mutex<Option<LastAcb>> = Mutex::new(None);
@@ -473,7 +478,7 @@ fn poll_acb(ctx: &mut PollContext) {
     if ctx.is_claimed(VID, PID_ACB) || crate::device::is_ignored(VID, PID_ACB) {
         return;
     }
-    // Reddit report layout: FFC0:0001 in=8 out=515 feature=64 ("G435 Wireless Gaming Headset").
+    // Reddit / issue #20 layout: FFC0:0001 in=8 out=515 feature=64 ("G435 Wireless Gaming Headset").
     let colls: Vec<HidColl> = crate::device::colls_of(VID, PID_ACB)
         .into_iter()
         .filter(|c| c.page() == 0xFFC0 && c.usage() == 0x0001 && c.feat_len() >= 64)
@@ -497,10 +502,15 @@ fn poll_acb(ctx: &mut PollContext) {
     let (mv, charge) = match fresh {
         Some(l) => (l.mv, l.charge),
         None => {
-            let (mv, charge) = if audio_busy() {
-                // No session while the dongle's audio is in use: keep the last level and state.
-                (cached.map(|l| l.mv).unwrap_or(None), cached.map(|l| l.charge).unwrap_or_default())
+            // First discovery may briefly mute audio (~0.6 s) so the tray can show a real %.
+            // After that, never cut a live stream: keep the last known level instead.
+            let allow_discovery = cached.is_none_or(|l| !l.discovery_done);
+            let (mv, charge, discovery_done) = if audio_busy() && !allow_discovery {
+                (cached.map(|l| l.mv).unwrap_or(None), cached.map(|l| l.charge).unwrap_or_default(), true)
             } else {
+                if allow_discovery && audio_busy() {
+                    dbg("first discovery despite audio gate");
+                }
                 let mv = colls.iter().find_map(acb_read);
                 match mv {
                     Some(Some(mv)) => dbg(&format!("read: {mv} mV, {}%", percent(mv))),
@@ -508,9 +518,9 @@ fn poll_acb(ctx: &mut PollContext) {
                     None => dbg("read: no answer"),
                 }
                 let charge = charge_from_mv(cached.and_then(|l| l.mv).flatten(), mv.flatten(), cached.map(|l| l.charge).unwrap_or_default());
-                (mv, charge)
+                (mv, charge, true)
             };
-            *guard = Some(LastAcb { at: Instant::now(), mv, charge });
+            *guard = Some(LastAcb { at: Instant::now(), mv, charge, discovery_done });
             (mv, charge)
         }
     };
@@ -524,6 +534,7 @@ fn poll_acb(ctx: &mut PollContext) {
         grace_sec: 60,
         ..Default::default()
     };
+    // percent < 0 is filtered from the tray: only publish when we know on/off/level.
     let s = match mv {
         Some(Some(mv)) => DeviceStatus {
             percent: percent(mv),
@@ -532,8 +543,8 @@ fn poll_acb(ctx: &mut PollContext) {
             full: charge.charging && percent(mv) >= 100,
             ..base
         },
-        Some(None) => DeviceStatus { connected: false, ..base },
-        None => base,
+        Some(None) => DeviceStatus { connected: false, percent: 0, ..base },
+        None => return,
     };
     ctx.add(s, VID, PID_ACB);
 }
