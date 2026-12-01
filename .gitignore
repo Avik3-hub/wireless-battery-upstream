@@ -11,6 +11,8 @@
 !/LICENSE
 !/assets/
 !/docs/
+!/scripts/
+!/scripts/**
 !/.github/
 # Local scratch / experiment trees (never publish)
 .rust-*/

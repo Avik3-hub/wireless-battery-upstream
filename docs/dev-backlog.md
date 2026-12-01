@@ -35,13 +35,16 @@ Live pass: GitHub issues #1–#22 with every comment; Reddit r/windowsapps `1y1h
 
 | Who | State |
 |-----|--------|
-| #18 #19 #20 #22 #14 | Maintainer replies are on GitHub. No user follow-up yet |
-| itsadmiral, MelodicMycologist484, wasr_33, Valuable-Ad5506 | 2.1.2 replies are on the Reddit thread (about 18h ago) |
-| ServeNo3137 | Portuguese 2.0.0 M913 verify reply is up (2d). No user follow-up. Short 2.1.2 nudge in the paste pack is **not** posted |
+| #18 #19 #20 #22 | Maintainer replies + **2.2.0** follow-up comments posted 2026-12-01 |
+| #14 | Verify nudge already on GitHub |
+| #13 | Closing thanks posted after manual-download success |
+| itsadmiral, MelodicMycologist484, wasr_33, Valuable-Ad5506, Own_Attorney8697, NagiSage | 2.1.2-era replies already on Reddit |
+| ServeNo3137 | PT 2.0.0 reply up; English **2.2.0** M913 nudge still needs Reddit login — see `docs/replies-2.2.0-paste-now.md` |
 | lolloberga | Redmi Buds + doubled keyboard/mouse later confirmed working. Done |
 | xFxem / furkangorur | No posts after the Turkish reply on `1273709` |
 | NULLKOMMA_0 | No new comment. Last note: switched to Ferloom’s BatteryHub (RAM / tray icons). Transparency + icon-hover left out of scope |
-| CodingTR Impressive-Cry2839 | Praise + code-signing suggestion only. No device. No reply |
+| CodingTR Impressive-Cry2839 | Praise + signing wish — reply draft ready, needs Reddit login |
+| Mrtenbelovv DM | Draft ready, needs Reddit login |
 
 `1273232` is Jon Snow’s thread for the **other** app (krisgfx). Fevell Z1 / Throne Raito / “keyboard not shown” there are not Wireless Battery reports.
 
