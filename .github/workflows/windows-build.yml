@@ -60,10 +60,11 @@ jobs:
           # Maintainer publish still requires docs/release-checklist.md (Defender + VT).
           # Regenerate SHA256.txt from the final scanned files before a GitHub release.
           Set-Location $env:GITHUB_WORKSPACE
+          # These are PowerShell scripts (no native exit code). They run with
+          # $ErrorActionPreference='Stop' and throw on failure, which fails this step.
+          # Do not check $LASTEXITCODE here: it is $null in a fresh session and $null -ne 0 is true.
           .\scripts\write-sha256-manifest.ps1 -ArtifactDir .\rust\target\release
-          if ($LASTEXITCODE -ne 0) { throw 'write-sha256-manifest.ps1 failed.' }
           .\scripts\verify-sha256-manifest.ps1 -ArtifactDir .\rust\target\release
-          if ($LASTEXITCODE -ne 0) { throw 'verify-sha256-manifest.ps1 failed.' }
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
