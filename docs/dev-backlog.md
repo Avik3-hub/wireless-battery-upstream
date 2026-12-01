@@ -2,7 +2,7 @@
 
 Use this while developing. Update when scanning links (OP + **all** comments) or landing fixes.  
 Reply copy-paste text lives in `device-support-replies-pending.md`.  
-**Release:** **v2.1.3** published (Language + #12 PRO X 2 / OP1w cable + translations; Defender clean; VT linked). Reddit/DM replies still need a logged-in paste (browser logged out).  
+**Release:** **v2.1.2** is latest again. **v2.1.3 withdrawn** (GitHub release + tag deleted) — Setup VT showed Trojan/generic heuristics (8/69); do **not** republish until VT is clean of Trojan labels (code signing / packaging review). Fixes stay on `codex/rust-2.0.0`.  
 **Next packaging:** true single EXE — full plan in [`docs/single-exe-plan.md`](single-exe-plan.md). Target **2.2.0**. **Rejected:** embed Compat + extract to TEMP.
 
 ---
