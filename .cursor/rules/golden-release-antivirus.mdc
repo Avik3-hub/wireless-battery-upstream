@@ -9,7 +9,7 @@ alwaysApply: true
 
 ## VirusTotal hard bar (Setup + Portable, each)
 
-- **No Trojan / malware family labels** on any vendor result (e.g. `Trojan.*`, `Malware/Win.*`, `BehavesLike.*.Obfuscated*`, popular threat label trojan). Generic “Unsafe” / pure ML-noise alone is still counted toward the detection total.
+- **No Trojan / named malware-family labels** on any vendor result (e.g. `Trojan.*`, `Trojan:Win32/*`, `TR/*.MalwareX`, `Wacatac`, any named threat family). **Accepted generic labels (owner decision, 2026-12-02):** `Malware/Win.Generic.*`, `BehavesLike.*.ObfuscatedPoly*`, bare `Unsafe` / `Malicious` / ML-score labels. Generic labels still count toward the detection total.
 - **Max 5 detections** out of VT vendors (`≤ 5 / N`). Target profile is like **v2.1.2 Setup (~5/68)**, not the withdrawn **v2.1.3 Setup (8/69 with Trojan heuristics)**.
 - Microsoft / Defender on VT must stay **undetected**; local Defender scan must be clean.
 - If either artifact fails the bar: **do not publish**. Delete draft assets/tag if already created. Rebuild / change packaging / get code signing — never “ship anyway.”
