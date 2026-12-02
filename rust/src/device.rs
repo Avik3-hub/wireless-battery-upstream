@@ -412,6 +412,7 @@ pub fn poll_hardware(ids: &[(u16, u16)]) -> Vec<DeviceStatus> {
     drivers::barracuda_chroma::poll(&mut ctx);
     drivers::barracuda_x::poll(&mut ctx);
     drivers::hyperx_cloud2::poll(&mut ctx);
+    drivers::turtlebeach_atlas::poll(&mut ctx);
     drivers::rawm::poll(&mut ctx);
     drivers::rapoo::poll_quick(&mut ctx); // short passive listen only; the full read waits for report 07
     drivers::ninjutso::poll(&mut ctx);
@@ -654,6 +655,7 @@ fn poll_with(colls: Vec<HidColl>) -> Vec<DeviceStatus> {
     drivers::barracuda_chroma::poll(&mut ctx);
     drivers::barracuda_x::poll(&mut ctx);
     drivers::hyperx_cloud2::poll(&mut ctx);
+    drivers::turtlebeach_atlas::poll(&mut ctx);
     drivers::rawm::poll(&mut ctx);
     drivers::rapoo::poll(&mut ctx);
     drivers::ninjutso::poll(&mut ctx);

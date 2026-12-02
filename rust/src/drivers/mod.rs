@@ -93,6 +93,7 @@ pub mod sonix;
 pub mod steam;
 pub mod steelseries;
 pub mod steelseries_gg;
+pub mod turtlebeach_atlas;
 pub mod via_dongle;
 pub mod betop;
 pub mod gwolves;

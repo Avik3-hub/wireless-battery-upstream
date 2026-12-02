@@ -1,4 +1,4 @@
-# CI builds artifacts only and generates/verifies SHA256.txt (sha256sum order) so
+﻿# CI builds artifacts only and generates/verifies SHA256.txt (sha256sum order) so
 # bad field order cannot slip through unnoticed. Publishing a GitHub release still
 # requires the local maintainer gate in docs/release-checklist.md: regenerate
 # SHA256.txt from the final scanned files via scripts/write-sha256-manifest.ps1,
@@ -29,7 +29,7 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: Build Wireless Battery (Rust) and installer
+      - name: Build Wireless Battery and installer
         shell: powershell
         run: |
           # Reminder: CI output is not release-ready until docs/release-checklist.md
