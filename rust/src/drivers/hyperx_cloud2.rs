@@ -1,4 +1,6 @@
-//! HyperX Cloud II Wireless headset (Kingston edition) on its 2.4 GHz dongle (VID 0951, PID 1718).
+//! HyperX Cloud II Wireless headset (Kingston edition) on its 2.4 GHz dongle (VID 0951, PID 1718), and the
+//! Cloud Flight S dongle (PID 16EA, issue #29: FF13:0001 62/62 like the Cloud II; HyperHeadset lists 16EA
+//! with the Cloud II packet).
 //!
 //! Protocol as documented by HeadsetControl (GPL-3.0, github.com/Sapd/HeadsetControl,
 //! lib/devices/hyperx_cloud_2_wireless_kingston.hpp); implemented here from those facts. Output report
@@ -13,7 +15,11 @@ use crate::hid::{HidColl, HidDev};
 use crate::util::Deadline;
 
 const VID: u16 = 0x0951;
-const PID: u16 = 0x1718;
+/// (pid, device key, display name)
+const PIDS: [(u16, &str, &str); 2] = [
+    (0x1718, "hyperx:cloud2w-1718", "HyperX Cloud II Wireless"),
+    (0x16EA, "hyperx:cloudflights-16ea", "HyperX Cloud Flight S"),
+];
 const OUT_LEN: usize = 62;
 const LEVEL: u8 = 0x02;
 const CHARGING: u8 = 0x03;
@@ -52,30 +58,32 @@ fn read(c: &HidColl) -> Option<(i32, bool)> {
 }
 
 pub fn poll(ctx: &mut PollContext) {
-    if ctx.is_claimed(VID, PID) {
-        return;
+    for (pid, key, name) in PIDS {
+        if ctx.is_claimed(VID, pid) {
+            continue;
+        }
+        let colls = ctx.find(VID, pid, |c| c.out_len() as usize == OUT_LEN && c.in_len() >= 8);
+        if colls.is_empty() {
+            continue;
+        }
+        let base = DeviceStatus {
+            key: key.into(),
+            name: name.into(),
+            kind: DeviceKind::Headset,
+            via: "2.4 GHz dongle".into(),
+            hw: Some((VID, pid)),
+            grace_sec: 600,
+            ..Default::default()
+        };
+        // Vendor page first; the report goes to whichever collection declares output report 06.
+        let mut colls = colls;
+        colls.sort_by_key(|c| c.page() < 0xFF00);
+        let s = match colls.iter().find_map(read) {
+            Some((level, charging)) => DeviceStatus { percent: level, charging, ..base },
+            None => DeviceStatus { connected: false, ..base },
+        };
+        ctx.add(s, VID, pid);
     }
-    let colls = ctx.find(VID, PID, |c| c.out_len() as usize == OUT_LEN && c.in_len() >= 8);
-    if colls.is_empty() {
-        return;
-    }
-    let base = DeviceStatus {
-        key: "hyperx:cloud2w-1718".into(),
-        name: "HyperX Cloud II Wireless".into(),
-        kind: DeviceKind::Headset,
-        via: "2.4 GHz dongle".into(),
-        hw: Some((VID, PID)),
-        grace_sec: 600,
-        ..Default::default()
-    };
-    // Vendor page first; the report goes to whichever collection declares output report 06.
-    let mut colls = colls;
-    colls.sort_by_key(|c| c.page() < 0xFF00);
-    let s = match colls.iter().find_map(read) {
-        Some((level, charging)) => DeviceStatus { percent: level, charging, ..base },
-        None => DeviceStatus { connected: false, ..base },
-    };
-    ctx.add(s, VID, PID);
 }
 
 #[cfg(test)]

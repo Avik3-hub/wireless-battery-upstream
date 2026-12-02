@@ -70,6 +70,12 @@ Sources this pass: all **OPEN** GH (#18–#22) full bodies; closed #13/#14/#17/#
 |-----|-------------|--------|
 | **#18** Josh-Twist | AULA F108ProV2C sticky **80%** hub closed; correct with hub.aulacn.com; dongle `0C45:FEFC`, cable `38A6:273A` | **need data** — paired hub reports; draft ready, **not posted** |
 | **#19** Levandowsci | “razer barracuda 2.4g only”; `1532:0535`/`0536` | **fixed local** — reply after release |
+| **#28** LudiSchaendi | Turtle Beach Atlas Air `10F5:225E` (FF13:0001 62/62), “None, doesn't find Device”; 2.2.0 report | **new (2026-12-01)** — no driver. HaloBattery `providers/turtlebeach.py` lists `0x225E` as confirmed. Not implemented; needs protocol review before any code |
+| **#29** dimenybence | HyperX Cloud Flight S `0951:16EA` (dongle), `16EB` (USB); battery “idk” | **fix local** — `16EA` added to the Cloud II driver (`hyperx_cloud2.rs`, same `06` packet on FF13:0001 62/62). `16EB` has no 62-byte output collection in the report, so not added. Unverified on hardware; reply after release |
+| Reddit u/Valuable-Ad5506 (r/windowsapps, 2–3 d) | “Is there support for Vaxee mouses?” + Vaxee E1 report on 2.1.1 (`HyperX Cloud Alpha 2 Wireless 56%` line, likely misattributed) | **answered** 2026-11-30/12-01 (Vaxee not hardware-verified; report requested, E1 report answered). Waiting on 2.2.0 / follow-up |
+| Reddit u/wasr_33 (r/windowsapps, 2 d) | 2.1.1: flyout closes on click (Refresh devices); Orbital V2 request | **answered** earlier (2.1.2 flyout fix; Orbital V2 report requested). Their last comment is 2.1.1 — no new reply needed |
+| Reddit r/CodingTR (1 h notification) | “Geliştirdiğim uygulamayı satmayı düşünüyorum, nereden yapabilirim?” | **unverified** — not in our thread (`1y6gmw0`); looks like an unrelated r/CodingTR post. Check before replying |
+| **#25** Levandowsci | Razer Barracuda X 2.4G: headset not in *Detected*, battery unknown (2.2.0 reports, not charging + charging); charging line shows `VGN Dragonfly 90%` (`3554:F505`, not the headset) | **need data** — reply posted 2026-12-02: headset on + 2.4 GHz, fresh report, Synapse %, clarify Dragonfly. No promise of next-update fix; protocol on `0536` not verified on this unit |
 | **#20** sqwi-ty | G435 LIGHTSPEED `046d:0acb` | **fixed local** — reply after release |
 | **#21** NoahBK | ATK F1 PRO dual rows (`373B:101B` + mouse) | **fixed local** — reply after release |
 | **#22** theuz14 | Baseus AeQur GH02 `10D6:4802` | **need data** — draft ready, **not posted** |
