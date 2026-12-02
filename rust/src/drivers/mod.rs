@@ -1,6 +1,7 @@
 //! Device drivers. Each looks at the enumerated HID collections (or Windows' Bluetooth / gaming
 //! APIs), talks to the devices it recognises and appends what it finds to the PollContext.
 pub mod airpods;
+pub mod ardor_katana;
 pub mod ajazz_8k;
 pub mod ajazz_aj139;
 pub mod ajazz_aj179;
@@ -29,6 +30,7 @@ pub mod corsair;
 pub mod corsair_bragi;
 pub mod dareu;
 pub mod dareu_em901x;
+pub mod delux_m800_pro;
 pub mod darmoshark;
 pub mod darmoshark_m3pro;
 pub mod drivercore;
