@@ -44,7 +44,7 @@ Live pass: GitHub issues #1–#22 with every comment; Reddit r/windowsapps `1y1h
 | xFxem / furkangorur | No posts after the Turkish reply on `1273709` |
 | NULLKOMMA_0 | No new comment. Last note: switched to Ferloom’s BatteryHub (RAM / tray icons). Transparency + icon-hover left out of scope |
 | CodingTR Impressive-Cry2839 | Praise + signing wish — reply draft ready, needs Reddit login |
-| Mrtenbelovv DM | Draft ready, needs Reddit login |
+| Mrtenbelovv DM | **posted** 2026-12-02 in the existing Reddit chat |
 
 `1273232` is Jon Snow’s thread for the **other** app (krisgfx). Fevell Z1 / Throne Raito / “keyboard not shown” there are not Wireless Battery reports.
 
@@ -70,8 +70,8 @@ Sources this pass: all **OPEN** GH (#18–#22) full bodies; closed #13/#14/#17/#
 |-----|-------------|--------|
 | **#18** Josh-Twist | AULA F108ProV2C sticky **80%** hub closed; correct with hub.aulacn.com; dongle `0C45:FEFC`, cable `38A6:273A` | **need data** — paired hub reports; draft ready, **not posted** |
 | **#19** Levandowsci | “razer barracuda 2.4g only”; `1532:0535`/`0536` | **fixed local** — reply after release |
-| **#28** LudiSchaendi | Turtle Beach Atlas Air `10F5:225E` (FF13:0001 62/62), “None, doesn't find Device”; 2.2.0 report | **new (2026-12-01)** — no driver. HaloBattery `providers/turtlebeach.py` lists `0x225E` as confirmed. Not implemented; needs protocol review before any code |
-| **#29** dimenybence | HyperX Cloud Flight S `0951:16EA` (dongle), `16EB` (USB); battery “idk” | **fix local** — `16EA` added to the Cloud II driver (`hyperx_cloud2.rs`, same `06` packet on FF13:0001 62/62). `16EB` has no 62-byte output collection in the report, so not added. Unverified on hardware; reply after release |
+| **#28** LudiSchaendi | Turtle Beach Atlas Air `10F5:225E` (FF13:0001 62/62), “None, doesn't find Device”; 2.2.0 report | **need data** — reply posted 2026-12-02 asking for on-headset report + Swarm II %. Driver deferred: HaloBattery reader is a ~1280-line CoAP/JSON exchange with reporter-specific test builds; not ported blind (byte-fishing rule). HaloBattery `providers/turtlebeach.py` lists `0x225E` as confirmed. Not implemented; needs protocol review before any code |
+| **#29** dimenybence | HyperX Cloud Flight S `0951:16EA` (dongle), `16EB` (USB); battery “idk” | **fix local** — `16EA` added to the Cloud II driver (`hyperx_cloud2.rs`); merged to main via PR #31, CI green (manual run 46935086458). `16EB` not added (no 62-byte output collection). Unverified on hardware; reply after the next release |
 | Reddit u/Valuable-Ad5506 (r/windowsapps, 2–3 d) | “Is there support for Vaxee mouses?” + Vaxee E1 report on 2.1.1 (`HyperX Cloud Alpha 2 Wireless 56%` line, likely misattributed) | **answered** 2026-11-30/12-01 (Vaxee not hardware-verified; report requested, E1 report answered). Waiting on 2.2.0 / follow-up |
 | Reddit u/wasr_33 (r/windowsapps, 2 d) | 2.1.1: flyout closes on click (Refresh devices); Orbital V2 request | **answered** earlier (2.1.2 flyout fix; Orbital V2 report requested). Their last comment is 2.1.1 — no new reply needed |
 | Reddit r/CodingTR (1 h notification) | “Geliştirdiğim uygulamayı satmayı düşünüyorum, nereden yapabilirim?” | **unverified** — not in our thread (`1y6gmw0`); looks like an unrelated r/CodingTR post. Check before replying |
@@ -177,7 +177,7 @@ Sources this pass: all **OPEN** GH (#18–#22) full bodies; closed #13/#14/#17/#
 | Representative_Fan87 | Model O 2 PRO | Already replied need capture — wait |
 | Zealousideal_Pear964 | DeathAdder V3 HS | Already replied verify — wait |
 | Valuable-Ad5506 | Vaxee E1 4K + Keychron K8 Pro | Need follow-up after report — not posted |
-| Mrtenbelovv DM | G435 + Keychron Link | G435 **confirmed** on 2.1.2 (0% then OK). Keychron keyboard pending. Reply draft ready |
+| Mrtenbelovv DM | G435 + Keychron Link | G435 **confirmed** on 2.1.2 (0% then OK). **Replied in Reddit chat 2026-12-02** (short, no repeat of the Keychron ask). Keychron keyboard pending their test |
 | Forum xFxem | G930 / Claws / tray % | TR reply already posted |
 | Forum furkangorur | Basilisk X / MX Keys | TR reply already posted |
 
