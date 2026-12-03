@@ -360,6 +360,7 @@ pub fn poll_hardware(ids: &[(u16, u16)]) -> Vec<DeviceStatus> {
     let mut ctx = PollContext { colls, ..Default::default() };
     drivers::blackshark_v3pro_pc::poll(&mut ctx);
     drivers::extended_csharp::poll(&mut ctx);
+    drivers::delux_m800_pro::poll(&mut ctx);
     drivers::sony_pulse3d::poll_quick(&mut ctx); // push-only; drains queued status reports
     drivers::steam::poll_quick(&mut ctx); // short listen only; the full read waits for 0x43
     drivers::steelseries::poll(&mut ctx);
@@ -603,6 +604,7 @@ fn poll_with(colls: Vec<HidColl>) -> Vec<DeviceStatus> {
     // Vendor drivers first, generic fallbacks last (same order as the original chain).
     drivers::blackshark_v3pro_pc::poll(&mut ctx);
     drivers::extended_csharp::poll(&mut ctx);
+    drivers::delux_m800_pro::poll(&mut ctx);
     drivers::sony_pulse3d::poll(&mut ctx);
     drivers::steelseries_gg::poll(&mut ctx);
     drivers::steelseries::poll(&mut ctx);
