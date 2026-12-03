@@ -102,3 +102,5 @@ pub mod inzone;
 pub mod wlmouse;
 pub mod xinput;
 pub mod zowie;
+
+pub mod delux_m800_pro;
